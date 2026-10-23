@@ -1,0 +1,25 @@
+[project]
+name = "health-matters-most"
+version = "2.1.1"
+description = "统计人的消耗而不是 AI 的消耗：本地自省报告 + 分享卡片"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+# 核心入口（report.py / probe.py / promptkit.py）零第三方依赖，纯标准库。
+# Pillow 只在需要程序化渲染 PNG 卡片（health_matters.py --out / server /render）时用到。
+dependencies = []
+
+[project.optional-dependencies]
+image = ["Pillow>=10"]
+zst   = ["zstandard>=0.22"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+# 平铺布局：顶层多个文件夹（tests/vendor/examples/docs/.git）会让 setuptools
+# 自动发现报 "Multiple top-level packages"，显式声明要装的内容。
+[tool.setuptools]
+py-modules = ["health_matters", "probe", "report", "redact", "shoot",
+              "promptkit", "trend", "keywords", "server", "iocfg"]
+packages = ["adapters"]

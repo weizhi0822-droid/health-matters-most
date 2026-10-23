@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# OS
+.DS_Store
+
+# 全部生成物都不入库
+#
+# 为什么整个 out/ 都排除：报告里会带「典型原声」——用户自己敲的短片段，
+# 用来让人认出自己的沟通模式。那是私人对话，不该跟着代码一起公开。
+# README 用的示例图放在 docs/ 下，是刻意挑选过的脱敏样张。
+out/
+
+# 本地服务数据（榜单，不入库）
+data/
+
+# audit backups (phase-1, working copies only)
+.audit-backups/
+
+# 发布前清理：审计辅助与调试残留（阶段 4a）
+build/
+dist/
+# 根目录下划线起首的调试 / 采样 dump 文件（ _secrets_dump.txt、_matrix.txt 等）
+/_*.txt
+/_*.py
+# 调试脚本残留
+dump_*.py
+ghp_val.txt
+tracked.txt
+

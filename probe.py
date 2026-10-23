@@ -1,0 +1,564 @@
+# -*- coding: utf-8 -*-
+"""机器探测：自己弄明白「这台机器上的 AI 对话数据在哪」。
+
+设计前提：**用户不该知道自己的数据在哪，也不该被要求去查。**
+
+老版本的失败模式是：默认只看 ``~/.openclaw``，一旦实例把状态目录
+设到了别处（``OPENCLAW_HOME=C:\\recover`` 之类），它就安静地读到 0 条，
+然后输出一份空报告——看起来「跑成功了」，实际什么都没有。用户唯一的
+出路是自己去翻配置、翻目录、甚至写适配器。这不该是用户的问题。
+
+本模块负责把这步自动化：
+
+1. 从环境变量拿线索（``OPENCLAW_HOME`` / ``OPENCLAW_STATE_DIR`` / ``OPENCLAW_CONFIG_PATH``）
+2. 从常见位置猜（``~/.openclaw``、``~``）
+3. 从磁盘上**反查**：找形如 ``agents/<name>/agent/openclaw-agent.sqlite``
+   或 ``agents/<name>/sessions/*.jsonl`` 的目录，反推出状态根
+4. 对每个候选真的连一次库、数一次行，把「有文件」和「有数据」分开报
+
+其他框架（Claude Code / Codex / Gemini CLI / Cursor）按各自的约定路径探测。
+
+对外只暴露三件事：``scan()`` 出清单、``roots()`` 出 OpenClaw 候选根、
+``describe()`` 出人能读的诊断文本。
+"""
+import datetime as dt
+import glob
+import json
+import os
+import sqlite3
+import sys
+
+CN = dt.timezone(dt.timedelta(hours=8))
+
+# 正文表：只有它存在且非空，SQLite 后端才算「真的有数据」
+TRANSCRIPT_TABLE = "session_transcript_fts"
+
+# 各框架在「home」下的约定位置（相对路径）
+FRAMEWORK_HINTS = {
+    "openclaw": [os.path.join("agents", "{agent}", "sessions"),
+                 os.path.join("agents", "{agent}", "agent")],
+    "claude-code": [".claude/projects"],
+    "codex": [".codex/sessions"],
+    "gemini-cli": [".gemini"],
+    "cursor": [".cursor"],
+}
+
+# 反查磁盘时，最多往下看几层。够覆盖 C:\recover、/opt/x/state 这类布局，
+# 又不会把整块磁盘扫一遍。
+_MAX_DEPTH = 3
+
+
+# ---------------------------------------------------------------- 候选根
+def _norm(p):
+    if not p:
+        return None
+    try:
+        p = os.path.abspath(os.path.expanduser(str(p)))
+    except Exception:
+        return None
+    return p if os.path.isdir(p) else None
+
+
+def _env_roots():
+    """环境变量直接给出的线索，优先级最高。"""
+    out = []
+    for key in ("OPENCLAW_HOME", "OPENCLAW_STATE_DIR"):
+        out.append(os.environ.get(key))
+    cfg = os.environ.get("OPENCLAW_CONFIG_PATH")
+    if cfg:
+        out.append(os.path.dirname(os.path.expanduser(cfg)))
+    return [x for x in out if x]
+
+
+def _common_roots():
+    """常见的落点。不加机器专属路径，靠后面的磁盘反查兜底。"""
+    home = os.path.expanduser("~")
+    out = [os.path.join(home, ".openclaw"), home]
+    # 服务类部署常见位置
+    for p in ("/root/.openclaw", "/opt", "/srv", "/var/lib", "/data",
+              "/app", "/workspace"):
+        out.append(p)
+    return out
+
+
+def _scan_bases():
+    """磁盘反查的起点：浅扫这些目录，找像 OpenClaw 状态根的文件夹。"""
+    home = os.path.expanduser("~")
+    bases = [home, os.path.dirname(home)]
+    # Windows 上盘符根的直接子目录（C:\recover 这种）
+    if os.name == "nt":
+        for drive in ("C:\\", "D:\\"):
+            if os.path.isdir(drive):
+                bases.append(drive)
+    else:
+        for p in ("/opt", "/srv", "/data", "/var/lib", "/home", "/mnt", "/vol1"):
+            if os.path.isdir(p):
+                bases.append(p)
+    return [b for b in bases if os.path.isdir(b)]
+
+
+def _looks_like_state_root(path):
+    """一个目录像不像 OpenClaw 状态根：有没有 agents/ 或 state/ 或 config。"""
+    try:
+        names = set(os.listdir(path))
+    except OSError:
+        return False
+    if "agents" in names:
+        return True
+    if "openclaw.json" in names:
+        return True
+    # .openclaw 自己也算
+    return os.path.basename(path) == ".openclaw"
+
+
+def _reverse_lookup():
+    """从磁盘上反推状态根。
+
+    判据：某目录下存在 ``agents/<name>/agent/openclaw-agent.sqlite``
+    或 ``agents/<name>/sessions``。命中就把它的父级（或它自己）当根。
+    """
+    found = []
+    for base in _scan_bases():
+        try:
+            level1 = [os.path.join(base, d) for d in os.listdir(base)]
+        except OSError:
+            continue
+        for p in level1:
+            if not os.path.isdir(p):
+                continue
+            if _looks_like_state_root(p):
+                found.append(p)
+                continue
+            # 再往下一层（/opt/foo/state 这种）
+            if _depth(p) < _MAX_DEPTH:
+                try:
+                    for q in os.listdir(p):
+                        qp = os.path.join(p, q)
+                        if os.path.isdir(qp) and _looks_like_state_root(qp):
+                            found.append(qp)
+                except OSError:
+                    pass
+    return found
+
+
+def _depth(path):
+    return path.rstrip(os.sep).count(os.sep)
+
+
+class InvalidPathError(ValueError):
+    """用户显式传入的 --home/--path 不存在或不可读。上层捕获后统一 exit=2。"""
+
+
+def roots(explicit=None, strict=False):
+    """返回去重后的 OpenClaw 状态根候选列表（只含真实存在的目录）。
+
+    ``explicit`` 非空时**只认它**：用户既然指定了路径，他就是在说「别处
+    不用看了」。曾经的做法是先放 explicit 再追加各种自动候选，结果用户
+    指向一个空目录，工具仍从别处找出数据来，造成“你说什么不重要”的错觉。
+
+    ``strict``：显式参数校验模式（P0-4）。explicit 不存在时不再静默返回 []，
+    而是抛 ``InvalidPathError``——「你给的路径不存在」与「探测成功但没数据」
+    是两种完全不同的失败，不该混为 exit=1。
+    """
+    if explicit:
+        n = _norm(explicit)
+        if not n:
+            if strict:
+                raise InvalidPathError(
+                    "您指定的路径不存在或不是目录：{!r}".format(explicit))
+            return []
+        return [n]
+
+    cand = []
+    cand += _env_roots()
+    cand += [os.path.join(os.path.expanduser("~"), ".openclaw"),
+             os.path.expanduser("~")]
+    cand += _reverse_lookup()
+    cand += _common_roots()
+
+    out = []
+    for c in cand:
+        n = _norm(c)
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+# ---------------------------------------------------------------- 找 agent
+def agents_bases(root):
+    """某个状态根下所有真实存在的 ``agents/`` 目录（双布局并集，P0-7 复审）。
+
+    ``<root>/agents`` 与 ``<root>/.openclaw/agents`` 可能同时存在
+    （真实踩坑：两边各存了不同 agent，旧实现只挑一边，探测说数据在、
+    读取漏一半）。现在返回**两者并集**，顺序固定顶层 ``agents`` 在前。
+    与 ``adapters.base.agents_dirs`` 是同一套判据，全局唯一口径。
+    """
+    try:
+        from adapters.base import agents_dirs as _ad
+        return _ad(root)
+    except Exception:
+        direct = os.path.join(root, "agents")
+        dotted = os.path.join(root, ".openclaw", "agents")
+        out = []
+        if os.path.isdir(direct):
+            out.append(direct)
+        if os.path.isdir(dotted):
+            out.append(dotted)
+        return out or [direct]
+
+
+def agents_base(root):
+    """首选 agents 目录（兼容旧调用）。双布局并存时仍返回顶层 ``agents``。"""
+    return agents_bases(root)[0]
+
+
+def agents_in(root):
+    """列出某个状态根下的 agent 名（双布局并集，有 sessions 或 agent 库都算）。
+
+    同一 agent 同时出现在 ``agents/`` 与 ``.openclaw/agents/`` 时只返回一次；
+    但两个目录确实是不同真实路径时会记一条 warning 到 ``agents_in.warnings``，
+    让上层（scan/--doctor）能把「双布局冲突」暴露给用户而不是静默丢弃。
+    """
+    out, seen = [], set()
+    conflicts = []
+    for base in agents_bases(root):
+        if not os.path.isdir(base):
+            continue
+        for name in sorted(os.listdir(base)):
+            d = os.path.join(base, name)
+            if not os.path.isdir(d):
+                continue
+            has_db = os.path.exists(os.path.join(d, "agent", "openclaw-agent.sqlite"))
+            has_sessions = os.path.isdir(os.path.join(d, "sessions"))
+            if not (has_db or has_sessions):
+                continue
+            try:
+                real = os.path.realpath(d).lower()
+            except Exception:
+                real = d.lower()
+            if name in seen:
+                if real not in conflicts:
+                    conflicts.append(real)
+                continue
+            seen.add(name)
+            out.append(name)
+    if conflicts:
+        agents_in.warnings = list(conflicts)
+    else:
+        agents_in.warnings = []
+    return out
+
+
+agents_in.warnings = []
+
+
+def sqlite_paths(root, agent):
+    """某个 agent 在所有布局下的 sqlite 库路径候选（存在的在前）。"""
+    out = []
+    for base in agents_bases(root):
+        p = os.path.join(base, agent, "agent", "openclaw-agent.sqlite")
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def sqlite_path(root, agent):
+    """首选 sqlite 路径：返回第一个真实存在的库，否则返回首选布局下的拼法。"""
+    for p in sqlite_paths(root, agent):
+        if os.path.exists(p):
+            return p
+    return sqlite_paths(root, agent)[0]
+
+
+def sessions_dirs(root, agent):
+    """某个 agent 在所有布局下的 sessions 目录候选。"""
+    out = []
+    for base in agents_bases(root):
+        p = os.path.join(base, agent, "sessions")
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def sessions_dir(root, agent):
+    """首选 sessions 目录：第一个真实存在的，否则首选布局下的拼法。"""
+    for p in sessions_dirs(root, agent):
+        if os.path.isdir(p):
+            return p
+    return sessions_dirs(root, agent)[0]
+
+
+# ---------------------------------------------------------------- 数数据
+def _fmt_ts(v):
+    """把库里的时间戳（epoch 秒/毫秒 或 ISO 串）转成 YYYY-MM-DD。
+
+    各实例存法不统一：有的写秒，有的写毫秒，有的直接存 ISO 串。
+    这里统一收口，失败就原样返回，不让格式化把整次探测搞挂。
+    """
+    if v is None:
+        return None
+    try:
+        if isinstance(v, (int, float)) or (isinstance(v, str) and v.isdigit()):
+            f = float(v)
+            if f > 1e12:      # 毫秒
+                f /= 1000.0
+            elif f > 1e10:    # 微秒
+                f /= 1e6
+            return dt.datetime.fromtimestamp(f, CN).strftime("%Y-%m-%d")
+        s = str(v).replace("Z", "+00:00")
+        t = dt.datetime.fromisoformat(s)
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=CN)
+        return t.astimezone(CN).strftime("%Y-%m-%d")
+    except Exception:
+        return str(v)[:19]
+
+
+def count_sqlite(db, since=None):
+    """返回 (行数, 最早, 最晚)；读不了返回 (0, None, None)。只读、限时。"""
+    if not os.path.exists(db):
+        return 0, None, None
+    try:
+        # 路径中的 ? # % 必须 percent-encode，否则被当成 query/fragment
+        p = os.path.abspath(db).replace("\\", "/")
+        try:
+            from urllib.parse import quote
+            uri = "file:" + quote(p, safe="/:@") + "?mode=ro"
+        except Exception:
+            uri = "file:{}?mode=ro".format(p)
+        con = sqlite3.connect(uri, uri=True, timeout=5)
+    except sqlite3.Error:
+        return 0, None, None
+    try:
+        row = con.execute(
+            'select name from sqlite_master where type="table" and name=?',
+            (TRANSCRIPT_TABLE,)).fetchone()
+        if not row:
+            return 0, None, None
+        n = con.execute('select count(*) from "%s"' % TRANSCRIPT_TABLE).fetchone()[0]
+        if not n:
+            return 0, None, None
+        lo, hi = con.execute(
+            'select min(timestamp), max(timestamp) from "%s"' % TRANSCRIPT_TABLE).fetchone()
+        return int(n), _fmt_ts(lo), _fmt_ts(hi)
+    except sqlite3.Error:
+        return 0, None, None
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def count_jsonl(folder):
+    """数 sessions 目录下的 jsonl 会话文件与消息行数（粗算）。"""
+    if not os.path.isdir(folder):
+        return 0, 0
+    files = glob.glob(os.path.join(folder, "*.jsonl"))
+    total = 0
+    for f in files:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                total += sum(1 for line in fh if line.strip())
+        except OSError:
+            continue
+    return len(files), total
+
+
+# ---------------------------------------------------------------- 扫描
+def scan(explicit_root=None):
+    """完整扫描，返回结构化清单。
+
+    {
+      "openclaw": [{"root","agent","kind","path","rows","first","last"}],
+      "others":   [{"platform","path","files","rows"}],
+      "roots":    [...],
+    }
+    """
+    result = {"openclaw": [], "others": [], "roots": []}
+    _seen_db = {}   # 真实路径 -> 已记录的条目，防止 junction/别名重复计数
+
+    # strict=True：explicit 不存在时让 InvalidPathError 直接冒上去，
+    # 由上层统一转成「您指定的路径不存在：X」+ exit=2。
+    for root in roots(explicit_root, strict=True):
+        if root in result["roots"]:
+            continue
+        ags = agents_in(root)
+        if not ags:
+            continue
+        result["roots"].append(root)
+        # 双布局冲突警告（同名 agent 出现在两个不同真实目录）：
+        # 探测的 agent 集与读取的 agent 集是同一份，但必须让用户看见。
+        for _w in getattr(agents_in, "warnings", []):
+            sys.stderr.write(
+                "⚠️ 双布局冲突：{} 与 {}/agents 同名 agent 指向不同目录，"
+                "已取 agents/ 布局\n".format(_w, root))
+        for ag in ags:
+            # 对该 agent 枚举所有布局下的数据位置；双布局真正合并：
+            # 同名 agent 在两个不同真实目录下各有数据时两边都计入，
+            # 按 realpath 去重（junction/软链指向同一份的不重复计）。
+            # 但同一 agent 一旦有任何 sqlite 库命中，jsonl 就不再计——
+            # 两者通常是同一会话的两种后端，双算会翻倍。
+            got_sqlite = False
+            for db in sqlite_paths(root, ag):
+                rows, lo, hi = count_sqlite(db)
+                if not rows:
+                    continue
+                # 同一份库可能经 junction / 短路径 / 相对路径被算多次。
+                # 用 realpath 去重；Windows 上 realpath 能穿透 junction。
+                try:
+                    real = os.path.realpath(db).lower()
+                except Exception:
+                    real = db.lower()
+                if real in _seen_db:
+                    continue
+                _seen_db[real] = True
+                result["openclaw"].append({
+                    "root": root, "agent": ag, "kind": "sqlite",
+                    "path": db, "rows": rows, "first": lo, "last": hi,
+                })
+                got_sqlite = True
+            if got_sqlite:
+                continue
+            for sd in sessions_dirs(root, ag):
+                nf, nl = count_jsonl(sd)
+                if not nf:
+                    continue
+                try:
+                    real = os.path.realpath(sd).lower()
+                except Exception:
+                    real = sd.lower()
+                if real in _seen_db:
+                    continue
+                _seen_db[real] = True
+                result["openclaw"].append({
+                    "root": root, "agent": ag, "kind": "jsonl",
+                    "path": sd, "rows": nl, "files": nf,
+                    "first": None, "last": None,
+                })
+
+    # 其他框架：按约定路径找。显式 --home 时不扫 ~/ 下的其他框架——
+    # 用户给定了状态根就意味着「别处不要看」（P1-4 / P0-4），
+    # 否则在共享机/审计场景会把别人家数据越权暴露出来。
+    home = os.path.expanduser("~")
+    for plat in () if explicit_root else ("claude-code", "codex", "gemini-cli", "cursor"):
+        for rel in FRAMEWORK_HINTS.get(plat, []):
+            p = os.path.join(home, rel)
+            if not os.path.isdir(p):
+                continue
+            files = 0
+            for dirpath, _dirnames, filenames in os.walk(p):
+                files += sum(1 for f in filenames
+                             if f.endswith((".jsonl", ".json")) or f.endswith(".vscdb"))
+                if files > 5000:
+                    break
+            if files:
+                result["others"].append({
+                    "platform": plat, "path": p, "files": files,
+                })
+
+    result["openclaw"].sort(key=lambda r: -r.get("rows", 0))
+    return result
+
+
+def total_rows(rep):
+    return sum(r.get("rows", 0) for r in rep["openclaw"])
+
+
+# ---------------------------------------------------------------- 人读文本
+def describe(rep):
+    """把扫描结果写成人能读的诊断文本（给 --doctor 用）。"""
+    L = []
+    oc = rep["openclaw"]
+    other = rep["others"]
+
+    if not oc and not other:
+        L.append("✗ 没在这台机器上找到任何可读的 AI 对话数据。")
+        L.append("")
+        L.append("我找过这些地方：")
+        for r in roots()[:8]:
+            L.append("  - " + r)
+        L.append("")
+        L.append("如果你确定用过 AI 编程/对话工具，可能是：")
+        L.append("  1. 数据在自定义位置 → 加 --home <状态目录> 重试")
+        L.append("  2. 数据在另一台机器/容器里 → 在那边跑，或挂载进来")
+        L.append("  3. 用的是本工具还不认识的工具 → 用 --path <目录> 指过去")
+        return "\n".join(L)
+
+    if oc:
+        L.append("✓ 找到 OpenClaw 会话数据：")
+        cur_root = None
+        for r in oc:
+            if r["root"] != cur_root:
+                cur_root = r["root"]
+                L.append("")
+                L.append("  状态根：" + cur_root)
+            span = ""
+            if r.get("first") and r.get("last"):
+                span = "  范围 {} → {}".format(str(r["first"])[:10], str(r["last"])[:10])
+            L.append("    · agent={:<12} {:<6} {:>7} 条{}".format(
+                r["agent"], r["kind"], r["rows"], span))
+        L.append("")
+        L.append("  合计 {} 条消息".format(total_rows(rep)))
+
+    if other:
+        L.append("")
+        L.append("✓ 还发现其他框架：")
+        for r in other:
+            L.append("    · {:<12} {} 个文件  {}".format(
+                r["platform"], r["files"], r["path"]))
+
+    return "\n".join(L)
+
+
+def main(argv=None):
+    try:
+        import iocfg
+        iocfg.setup_stdio()
+    except Exception:
+        pass
+    argv = argv or sys.argv[1:]
+    explicit = None
+    as_json = False
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--home" and i + 1 < len(argv):
+            explicit = argv[i + 1]
+            i += 2
+            continue
+        if a in ("--json", "-j"):
+            as_json = True
+        i += 1
+
+    try:
+        rep = scan(explicit)
+    except InvalidPathError as e:
+        _safe_print("✗ " + str(e))
+        return 2
+    if as_json:
+        _safe_print(json.dumps(rep, ensure_ascii=False, indent=2, default=str))
+    else:
+        _safe_print(describe(rep))
+    return 0 if total_rows(rep) or rep["others"] else 1
+
+
+def _safe_print(s):
+    """Windows 控制台默认 GBK，中文会炸。尽量用 UTF-8 输出。"""
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    try:
+        print(s)
+    except UnicodeEncodeError:
+        print(s.encode("utf-8", "replace").decode("utf-8", "replace"))
+
+
+if __name__ == "__main__":
+    try:
+        import iocfg
+        iocfg.setup_stdio()
+    except Exception:
+        pass
+    sys.exit(main())

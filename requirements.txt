@@ -1,0 +1,11 @@
+# 可选依赖说明（与 pyproject.toml / README 保持一致）：
+#
+#   核心入口（report.py / probe.py / promptkit.py / adapters / tests）零依赖、
+#   纯标准库。`pip install .` 装核心不带 Pillow；`pip install .[image]` 附带
+#   Pillow，用于程序化渲染 PNG 卡片（health_matters.py 出图 / server.py /render）。
+#
+# 本文件不强制安装任何第三方包。需要 Pillow 时执行其一：
+#   pip install Pillow
+#   pip install .[image]
+#
+# 约束参考（手动安装时用）： Pillow>=10

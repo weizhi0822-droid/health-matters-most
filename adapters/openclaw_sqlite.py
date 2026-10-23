@@ -1,0 +1,205 @@
+# -*- coding: utf-8 -*-
+"""OpenClaw SQLite 适配器。
+
+OpenClaw 有两套会话存储后端，同一台机器上可能只存在其中一套：
+
+A. **文件后端** —— ``.openclaw/agents/<agent>/sessions/*.jsonl``
+   （另有 ``*.trajectory.jsonl`` 轨迹、``*.jsonl.deleted.*.zst`` 归档）
+   由 ``adapters/openclaw.py`` 负责。
+
+B. **SQLite 后端** —— ``.openclaw/agents/<agent>/agent/openclaw-agent.sqlite``
+   由本适配器负责。
+
+B 的正文在 ``session_transcript_fts`` 表里，字段极简且扁平：
+
+    text | session_id | message_id | role | timestamp
+
+这比文件后端还好读——不用解析事件流，一行就是一条消息。缺点是它通常
+只在会话量较大的实例上才启用（小实例可能只建了记忆索引表，没有正文表），
+所以 ``available()`` 必须**真的去查表**，不能只看文件在不在。
+
+机器触发的会话（cron / heartbeat）通过 ``session_windows`` 表里的
+session_key 剔除，否则会把「被 AI 拽住多久」算歪。
+"""
+import json
+import os
+import sqlite3
+
+from .base import (Adapter, Rec, agent_base, agents_dirs, clean_text,
+                   home_dir, is_system, open_sqlite_ro, parse_ts)
+
+# 正文表必须存在且非空，才算这个后端可用
+_TRANSCRIPT_TABLE = "session_transcript_fts"
+
+_MACHINE_MARKS = (":cron:", ":heartbeat:", ":schedule:", ":timer:")
+
+
+class OpenClawSqliteAdapter(Adapter):
+    platform = "openclaw"
+
+    def __init__(self, home=None, agent="main", db_path=None, agents_dir=None):
+        self.home = home or home_dir()
+        self.agent = agent
+        self._agents_dir = agents_dir
+        self.db_path = db_path or self._locate()
+        self._machine = None
+        self.stats = {"rows": 0, "skipped_machine": 0}
+
+    @classmethod
+    def for_all_layouts(cls, home=None, agent="main"):
+        """双布局合并：对 ``agents/`` 与 ``.openclaw/agents/`` 各建一个适配器。"""
+        return [cls(home=home, agent=agent, agents_dir=d)
+                for d in agents_dirs(home)]
+
+    def _candidates(self):
+        """OpenClaw 的目录布局不止一种，得都试：
+
+        * 常规：      <home>/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite
+        * HOME 即状态根：<home>/agents/<agent>/agent/openclaw-agent.sqlite
+           （实例把 OPENCLAW_HOME 指到了状态目录本身时就长这样）
+        * home 就是 .openclaw：<home>/agents/<agent>/agent/openclaw-agent.sqlite
+
+        显式 ``agents_dir`` 时只在该布局下拼（双布局由 discover 分头建适配器）。
+        """
+        out = []
+        if self._agents_dir:
+            out.append(os.path.join(self._agents_dir, self.agent,
+                                    "agent", "openclaw-agent.sqlite"))
+            return out
+        for d in agents_dirs(self.home):
+            p = os.path.join(d, self.agent, "agent", "openclaw-agent.sqlite")
+            if p not in out:
+                out.append(p)
+        return out
+
+    def _locate(self):
+        for p in self._candidates():
+            if os.path.exists(p):
+                return p
+        return self._candidates()[0]
+
+    # ---------------------------------------------------------------- 探测
+    @staticmethod
+    def _file_uri(path):
+        """把文件路径转成 SQLite URI；路径里的 ? # % 必须 percent-encode，
+        否则会被当成 query 参数/fragment 截断（真实踩坑：目录名含 # 直接连不上）。
+
+        阶段4e（Gemini must-fix-2）：保留本函数只为兼容外部调用，适配器内部
+        已改走 ``open_sqlite_ro``（immutable=1 优先、WAL 兑底副本）。
+        """
+        p = os.path.abspath(path).replace("\\", "/")
+        try:
+            from urllib.parse import quote
+            return "file:" + quote(p, safe="/:@") + "?mode=ro"
+        except Exception:
+            return "file:{}?mode=ro".format(p)
+
+    def _connect(self):
+        """打开只读连接。
+
+        阶段4e：改用 ``open_sqlite_ro`` 上下文管理器——返回的 con 在
+        with-block 结束后才关闭；但本函数旧语义是「返回一个裸 connection，
+        调用方管 close」，适配器内部所有调用点均已配套改造。
+        """
+        return open_sqlite_ro(self.db_path, timeout=5)
+
+    def _has_table(self, con):
+        try:
+            r = con.execute(
+                "select name from sqlite_master where type='table' and name=?",
+                (_TRANSCRIPT_TABLE,)).fetchone()
+        except sqlite3.Error:
+            return False
+        return bool(r)
+
+    def available(self):
+        if not os.path.exists(self.db_path):
+            return False
+        try:
+            with self._connect() as con:
+                try:
+                    if not self._has_table(con):
+                        return False
+                    n = con.execute('select 1 from "%s" limit 1'
+                                    % _TRANSCRIPT_TABLE).fetchone()
+                    return bool(n)
+                except sqlite3.Error:
+                    return False
+        except sqlite3.Error:
+            return False
+
+    # ---------------------------------------------------------------- 机器会话
+    def _machine_sessions(self, con):
+        """用 session_windows 的 session_key 找出 cron/heartbeat 会话。"""
+        if self._machine is not None:
+            return self._machine
+        self._machine = set()
+        try:
+            rows = con.execute(
+                "select session_id, session_key from session_windows").fetchall()
+        except sqlite3.Error:
+            return self._machine
+        for sid, key in rows:
+            key = str(key or "")
+            if sid and any(m in key for m in _MACHINE_MARKS):
+                self._machine.add(sid)
+        return self._machine
+
+    # ---------------------------------------------------------------- 主入口
+    def iter_records(self):
+        if not self.available():
+            return
+        # 阶段4e（Gemini must-fix-2）：open_sqlite_ro 上下文管理器
+        try:
+            with self._connect() as con:
+                yield from self._iter_records_con(con)
+        except sqlite3.Error:
+            return
+
+    def _iter_records_con(self, con):
+        try:
+            machine = self._machine_sessions(con)
+            # message_id 不一定存在于所有 schema 版本；先看列名再决定 select
+            try:
+                cols = {r[1] for r in con.execute(
+                    'pragma table_info("%s")' % _TRANSCRIPT_TABLE)}
+            except sqlite3.Error:
+                cols = set()
+            has_mid = "message_id" in cols
+            cur = con.execute(
+                'select text, session_id, role, timestamp%s from "%s" '
+                'order by timestamp' % (", message_id" if has_mid else "",
+                                        _TRANSCRIPT_TABLE))
+            for row in cur:
+                if has_mid:
+                    text, sid, role, ts, mid = row
+                else:
+                    text, sid, role, ts = row
+                    mid = None
+                if role not in ("user", "assistant"):
+                    continue
+                if sid in machine:
+                    self.stats["skipped_machine"] += 1
+                    continue
+                body = clean_text(text)
+                if not body:
+                    continue
+                if role == "user" and is_system(body):
+                    continue
+                t = parse_ts(ts)
+                if t is None:
+                    continue
+                self.stats["rows"] += 1
+                # message_id 是稳定来源 id：同一事件即便被文件/其他适配器
+                # 再读一遍，collect 也能按它去重（P0-8 复审）。
+                yield Rec(t, role, body, self.platform,
+                          source_id=str(mid) if mid else None,
+                          source=self.db_path,
+                          # sqlite 与文件后端共享同一 message_id 时，event_key
+                          # 提供跨后端的同一事件链接（阶段1d契约）。
+                          event_key=("openclaw:%s:%s" % (self.agent, mid))
+                          if mid else None,
+                          agent_id=self.agent,
+                          session_id=str(sid) if sid else None)
+        except sqlite3.Error:
+            return

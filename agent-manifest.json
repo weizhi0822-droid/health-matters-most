@@ -1,0 +1,173 @@
+{
+  "schema": "health-matters-most/agent-manifest@1",
+  "name": "health-matters-most",
+  "display_name": "健康最重要 · Health Matters Most",
+  "version": "2.1.1",
+  "summary_zh": "统计人被 AI 消耗了多少时间和注意力；从本机 AI 工具的会话记录离线生成单文件 HTML 自省报告。",
+  "homepage_docs": {
+    "agent_protocol": "AGENTS.md",
+    "quickstart_for_agents": "README.agent.md",
+    "adapter_protocol": "docs/adapter-protocol.md",
+    "troubleshooting": "docs/troubleshooting.md",
+    "canonical_event_identity": "docs/canonical-event-identity.md",
+    "human_readme": "README.md",
+    "spec": "SPEC.md",
+    "roadmap": "ROADMAP.md"
+  },
+  "requires": {
+    "python": ">=3.8",
+    "os": ["windows", "macos", "linux"],
+    "network": false,
+    "writes_source_data": false,
+    "uploads_anything": false
+  },
+  "optional_dependencies": {
+    "image": {
+      "package": "Pillow>=10",
+      "pip_extra": ".[image]",
+      "needed_for": ["health_matters.py 出 PNG 卡片", "server.py /render"],
+      "not_needed_for": ["report.py", "probe.py", "promptkit.py", "--doctor", "--demo", "--json"]
+    },
+    "zst": {
+      "package": "zstandard>=0.22",
+      "pip_extra": ".[zst]",
+      "needed_for": ["读取 .zst 归档会话（openclaw 历史数据）"],
+      "fallback": "无 zstandard 时跳过 .zst 归档，只影响更早历史"
+    }
+  },
+  "safe_defaults": {
+    "raw": false,
+    "upload": false,
+    "write_source": false,
+    "network": false,
+    "agent": "*",
+    "period": "week",
+    "platform": "auto",
+    "out_dir": "out"
+  },
+  "privacy": {
+    "default_masked": true,
+    "unmask_flag": "--raw",
+    "mask_covers": [
+      "Windows/POSIX/macOS/UNC 路径中的用户名",
+      "URL（整串含 query）",
+      "ou_ / oc_ open_id",
+      "≥7 位数字串（手机号/订单号）",
+      "Bearer / Authorization / api_key / sk-* / token",
+      "email",
+      "IP"
+    ],
+    "mask_module": "redact.mask",
+    "never_upload_quotes": true
+  },
+  "entrypoints": {
+    "doctor": {
+      "command": ["python", "report.py", "--doctor", "--json"],
+      "also": ["python", "probe.py", "--json"],
+      "description_zh": "体检：只读列出本机探测到的会话数据（root/agent/kind/行数/时间范围）。exit=0 找到，exit=1 没找到，exit=2 参数错。",
+      "read_only": true,
+      "exit_codes": {"0": "探测到数据", "1": "没找到任何数据", "2": "参数错误"}
+    },
+    "demo": {
+      "command": ["python", "report.py", "--demo"],
+      "description_zh": "用内置演示会话跑一遍；不读用户真实数据，用于验证装好了。",
+      "read_only": true,
+      "exit_codes": {"0": "演示跑通", "2": "演示文件缺失"}
+    },
+    "report_html": {
+      "command": ["python", "report.py", "--period", "week"],
+      "description_zh": "生成本周自省报告。产物：out/selfreport-<label>.html + out/selfreport-<label>.json。",
+      "source_data_read_only": true,
+      "writes_artifacts": true,
+      "writes": ["out/selfreport-<label>.html", "out/selfreport-<label>.json"],
+      "exit_codes": {"0": "成功", "2": "参数错 / 无数据 / 依赖缺失"}
+    },
+    "report_json_stdout": {
+      "command": ["python", "report.py", "--period", "week", "--json"],
+      "description_zh": "结构化指标走 stdout（默认脱敏；--raw 才带原文）。",
+      "read_only": true,
+      "exit_codes": {"0": "成功", "2": "参数错 / 无数据"}
+    },
+    "metrics_json": {
+      "command": ["python", "health_matters.py", "--no-image", "--json"],
+      "description_zh": "health_matters 引擎的底层 JSON，不渲染 PNG。",
+      "read_only": true,
+      "exit_codes": {"0": "成功", "2": "参数错 / 无数据"}
+    },
+    "card_png": {
+      "command": ["python", "health_matters.py", "--period", "day"],
+      "description_zh": "出 PNG 卡片（需要 Pillow；默认主题 warm，可 --theme 换）。",
+      "source_data_read_only": true,
+      "writes_artifacts": true,
+      "requires_extra": "image",
+      "writes": ["out/health-<label>.png", "out/health-<label>.json"],
+      "exit_codes": {"0": "成功", "2": "Pillow 缺失 / 参数错 / 无数据"}
+    },
+    "prompts": {
+      "command": ["python", "promptkit.py", "--period", "week", "--style", "A", "--model", "all"],
+      "description_zh": "生成本周指标的生图提示词包（按目标模型分别适配）。",
+      "source_data_read_only": true,
+      "writes_artifacts": true,
+      "writes": ["out/prompts/<label>-<style>.md", "out/prompts/<label>-<style>-<model>.txt"]
+    },
+    "prompts_rank": {
+      "command": ["python", "promptkit.py", "--rank"],
+      "description_zh": "看哪个生图模型最适合画当前指标（按中文+精确数字渲染能力排序）。",
+      "read_only": true
+    },
+    "local_server": {
+      "command": ["python", "server.py", "--port", "8787"],
+      "description_zh": "本地常驻 HTTP 服务（127.0.0.1），把指标 JSON 变 PNG / 提示词 / 匿名榜单。零依赖。启动后持续监听直到显式 SIGINT/SIGTERM；不会自动退出。",
+      "source_data_read_only": true,
+      "writes_artifacts": false,
+      "long_running": true,
+      "requires_explicit_stop": true,
+      "bind": "127.0.0.1"
+    }
+  },
+  "adapters": {
+    "list": ["openclaw", "claude-code", "codex", "gemini-cli", "cursor", "generic"],
+    "protocol_doc": "docs/adapter-protocol.md",
+    "canonical_namespaces_seed": ["openclaw:", "openclaw-traj:"],
+    "registry_api": [
+      "adapters.discover.register_canonical_namespace",
+      "adapters.discover.unregister_canonical_namespace",
+      "adapters.discover.list_canonical_namespaces",
+      "adapters.discover._event_key_allowed"
+    ]
+  },
+  "env_vars_read": [
+    "OPENCLAW_HOME",
+    "OPENCLAW_STATE_DIR",
+    "OPENCLAW_CONFIG_PATH",
+    "HEALTH_CHAT_PATHS"
+  ],
+  "env_vars_written": [],
+  "output_files_glob": [
+    "out/selfreport-*.html",
+    "out/selfreport-*.json",
+    "out/health-*.png",
+    "out/health-*.json",
+    "out/prompts/*.md",
+    "out/prompts/*.txt"
+  ],
+  "exit_code_table": {
+    "0": "成功（或 --doctor 探测到数据）",
+    "1": "--doctor 探测正常但没找到任何数据",
+    "2": "参数错 / 指定路径不存在 / 选定周期内无数据 / 依赖缺失（Pillow）"
+  },
+  "when_to_ask_user": [
+    "doctor exit=1（没找到任何数据）→ 问用户会话日志目录，再用 --path 重跑",
+    "doctor exit=2（参数/环境错误）→ 先按 docs/troubleshooting.md 修复（多半是路径不存在或参数错），修复后再跑 doctor；不要带着 exit=2 继续生成报告",
+    "用户要求 --raw → 先警告再执行",
+    "需要 Pillow 但用户没要出图 → 不自动安装，告知 pip install Pillow",
+    "所有适配器都报 collect.errors → 把错误原文给用户，不替他换数据源"
+  ],
+  "prohibited_actions": [
+    "修改任何源日志文件（adapters/ 只读）",
+    "把会话原文 / 报告上传到任何远程服务",
+    "调用外部网络 API",
+    "未登记的 canonical namespace 前缀注册到生产代码",
+    "把真实 API key / token / open_id 写进代码、注释、commit"
+  ]
+}

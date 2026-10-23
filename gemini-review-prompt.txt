@@ -1,0 +1,37 @@
+You are an independent code reviewer. Please do a thorough code review of a Python project called "health-matters-most" (v2.1.1). This is a local-first, zero-dependency, privacy-first tool that analyzes how much TIME and ATTENTION a human spends interacting with AI assistants (not token counts, not cost — actual human time and focus).
+
+The project reads local AI session logs (from OpenClaw, Claude Code, Codex, Gemini CLI, Cursor) and produces a single-file HTML self-report plus JSON metrics. It runs offline, uploads nothing, and by default redacts PII from all outputs.
+
+PROJECT STRUCTURE:
+- adapters/base.py — unified Rec dataclass + canonical_event_key dedup + adapter base
+- adapters/openclaw.py, claude_code.py, codex.py, gemini_cli.py, cursor.py, generic_jsonl.py — platform adapters
+- health_matters.py — core metrics engine (active time, longest session, typing count, late-night index, catchphrases)
+- report.py — single-file HTML report generator (Simple.css inline)
+- promptkit.py — AI image prompt generator for sharing cards
+- trend.py — time-series bar charts
+- keywords.py — catchphrase frequency analysis
+- probe.py — data discovery / doctor command
+- server.py — local HTTP server (127.0.0.1 only)
+- shoot.py — screenshot helper
+- redact.py — PII masking (URLs, paths, open_ids, tokens, emails, IPs)
+- iocfg.py — console encoding fix (GBK/cp1252 -> UTF-8)
+- agent-manifest.json — machine-readable manifest for AI agents
+- tests/run_*.py — test suite with ~500 assertions
+
+KEY DESIGN DECISIONS:
+- Rec dataclass carries: ts, role, text, platform, source_id, source, seq, agent_id, session_id, event_key, identity_uncertain
+- Dedup uses canonical_event_key: explicit event_key > (platform, realpath(source), source_id) > (platform, agent_id, session_id, source) + content hash
+- Privacy: default masked output, --raw flag to unmask (with warning), no network calls, no source data writes
+- Agent experience: agent-manifest.json declares entrypoints, exit codes, env vars, prohibited actions; AGENTS.md gives step-by-step protocol
+- Error handling: exit 0=success, 1=no data found (doctor), 2=param/path/env error — always with human-readable message, never silent empty report
+- Optional deps: Pillow for PNG rendering (not required for HTML/JSON), zstandard for .zst files
+
+REVIEW QUESTIONS:
+1. Is the architecture clean? Does the separation between adapters/base.py, health_matters.py, report.py, promptkit.py, trend.py, keywords.py, probe.py, server.py, shoot.py, redact.py, iocfg.py, and agent-manifest.json make sense?
+2. Is the data flow safe? Local-first, no upload, PII redaction by default, no writes back to source data — are there any gaps?
+3. Is the test coverage reasonable? ~500 assertions across run_phase1c.py through run_phase4d.py plus run_regressions.py — does this seem adequate?
+4. Is the agent onboarding experience truly "lazy-friendly"? README, AGENTS.md, README.agent.md, agent-manifest.json, CLI error codes — could an AI agent pick this up and run it correctly without human help?
+5. Are known limitations clearly stated? Pillow optional, OpenClaw-only adapters for some paths, cross-platform coverage — anything misleading or missing?
+6. What critical engineering issues do you see that are NOT covered by the above?
+
+Please be thorough and honest. If something looks wrong, say so. If something looks good, say so. Do not hedge.
