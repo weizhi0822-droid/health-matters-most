@@ -21,12 +21,13 @@ B 的正文在 ``session_transcript_fts`` 表里，字段极简且扁平：
 机器触发的会话（cron / heartbeat）通过 ``session_windows`` 表里的
 session_key 剔除，否则会把「被 AI 拽住多久」算歪。
 """
+import datetime as dt
 import json
 import os
 import sqlite3
 
-from .base import (Adapter, Rec, agent_base, agents_dirs, clean_text,
-                   home_dir, is_system, open_sqlite_ro, parse_ts)
+from .base import (Adapter, CN, Rec, agent_base, agents_dirs, clean_text,
+                   home_dir, in_range, is_system, open_sqlite_ro, parse_ts)
 
 # 正文表必须存在且非空，才算这个后端可用
 _TRANSCRIPT_TABLE = "session_transcript_fts"
@@ -43,7 +44,29 @@ class OpenClawSqliteAdapter(Adapter):
         self._agents_dir = agents_dir
         self.db_path = db_path or self._locate()
         self._machine = None
-        self.stats = {"rows": 0, "skipped_machine": 0}
+        self._date_range = (None, None)
+        self.stats = {"rows": 0, "skipped_machine": 0, "sql_filtered": 0}
+
+    def set_date_range(self, start, end):
+        """把 (start_date, end_date) 下推成 SQL WHERE——不用全表扫。"""
+        self._date_range = (start, end)
+
+    def _ts_bounds_ms(self):
+        """把日期区间换算成 timestamp(ms) 的 [lo, hi) 边界。
+
+        库里的 ``timestamp`` 是 epoch 毫秒（实测 float ms）。换算统一在
+        CN 时区进行，与 ``parse_ts`` 的口径一致；端点缺失返回 None 不限。
+        """
+        start, end = self._date_range
+        lo = hi = None
+        if start is not None:
+            lo = dt.datetime.combine(start, dt.time.min, tzinfo=CN
+                                     ).timestamp() * 1000.0
+        if end is not None:
+            hi = dt.datetime.combine(end + dt.timedelta(days=1),
+                                     dt.time.min, tzinfo=CN
+                                     ).timestamp() * 1000.0
+        return lo, hi
 
     @classmethod
     def for_all_layouts(cls, home=None, agent="main"):
@@ -166,10 +189,28 @@ class OpenClawSqliteAdapter(Adapter):
             except sqlite3.Error:
                 cols = set()
             has_mid = "message_id" in cols
+            lo_ms, hi_ms = self._ts_bounds_ms()
+            # 注意：timestamp 字段在不同库内类型不一（生产是 float ms，
+            # 但也有 ISO 字符串的实例）。数值下推只对 integer/real 生效；
+            # 文本时间戳放行到 Python 端用 parse_ts+in_range 过滤，
+            # 否则 SQLite 类型序（numeric < text）会把字符串行静默剔除。
+            # 写法：`(typeof(...) not in ('integer','real') or <数值比较>)`
+            # —— 非数值行一律通过 SQL，由 in_range 兜底决定留舍。
+            where = ""
+            params = []
+            guard = "typeof(timestamp) not in ('integer','real') or timestamp <= 1e11 or timestamp > 1e14 or "
+            if lo_ms is not None:
+                where += " where (%stimestamp >= ?)" % guard
+                params.append(lo_ms)
+            if hi_ms is not None:
+                where += (" and" if where else " where") + \
+                    " (%stimestamp < ?)" % guard
+                params.append(hi_ms)
             cur = con.execute(
-                'select text, session_id, role, timestamp%s from "%s" '
+                'select text, session_id, role, timestamp%s from "%s"%s '
                 'order by timestamp' % (", message_id" if has_mid else "",
-                                        _TRANSCRIPT_TABLE))
+                                        _TRANSCRIPT_TABLE, where),
+                params)
             for row in cur:
                 if has_mid:
                     text, sid, role, ts, mid = row
@@ -188,6 +229,11 @@ class OpenClawSqliteAdapter(Adapter):
                     continue
                 t = parse_ts(ts)
                 if t is None:
+                    continue
+                # SQL 下推后仍逐条过一遍 in_range 兜底：库内 timestamp
+                # 精度/时区有偏差时不让边界数据静默进出（数值一致性）。
+                if not in_range(t, *self._date_range):
+                    self.stats["sql_filtered"] += 1
                     continue
                 self.stats["rows"] += 1
                 # message_id 是稳定来源 id：同一事件即便被文件/其他适配器

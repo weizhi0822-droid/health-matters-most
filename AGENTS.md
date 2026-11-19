@@ -73,9 +73,28 @@ python report.py --period week
    如果任务只到 HTML/JSON，跳过 Pillow 即可。
 5. **所有适配器都失败** —— 看 `collect.errors`，把失败原因原文给用户，
    不要替用户决定换数据源。
+6. **出正式图之前** —— 必须先与用户确认出图方式（HTML 模板渲染 vs AI 生图提示词）。
+   `promptkit.py` 默认 `--render-mode ask`：TTY 里交互询问，非交互打印
+   `[CONFIRM_REQUIRED]` 提示后退出（退出码 0），**不得擅自选**。显式
+   `--render-mode image` 或 `--render-mode html` 才视为「已与人确认」。
+   不得未经确认自动调用外部生图 API。
 
 **其它都不问**：找不到就自动探测、本周期空就自动放宽到月/年、没数据就如实
 报错给候选路径。
+
+## 4.1 默认入口行为（首次运行 / 无参数）
+
+不带任何参数直接跑 `report.py` / `health_matters.py` 时：
+
+- **只**做轻量路径清点（`probe.inventory()`）：看目录/库文件存在性、列出
+  OpenClaw agent id 与其他平台的约定路径，**不读正文、不做 SQL COUNT、
+  不 fallback 全平台、不隐式扫描、不出图**。
+- 打印「检测到哪些来源 + 推荐命令（选平台/agent/周期/出图方式）」后退出码 0。
+- 显式给了任何选择旗标（`--platform/--agent/--home/--path/--date/--period/
+  --json/--no-image/--doctor/--demo` 等）才视为「已决定」，直接走扫描流程。
+
+要让机器做「用户选择前的清点」而不是「静默全量扫描」，就调
+`probe.inventory()`（或 `python -c "import probe;print(probe.describe_inventory(probe.inventory()))"`）。
 
 ## 5. 参数什么时候用（只用这几个就够）
 
@@ -118,7 +137,7 @@ python report.py --period week
 
 - ❌ 坏：「缺依赖」
 - ✅ 好：「生成 PNG 卡片需要 Pillow：`pip install Pillow`，再跑
-  `python health_matters.py --period week`。」
+  `python health_matters.py --platform openclaw --agent main --period week --no-image`。」
 
 - ❌ 坏：「平台不认识」
 - ✅ 好：「`--platform` 只支持 `openclaw, claude-code, codex, gemini-cli,
@@ -131,11 +150,15 @@ python report.py --period week
 
 | 入口 | 用法 |
 |---|---|
+| `python report.py`（无参数） | 轻量清点本机数据源（不扫描、不出图） |
 | `python report.py --doctor --json` | 体检：列出找到的数据根 / agent / 行数（只读） |
 | `python report.py --demo` | 用内置演示数据跑一遍，验证装好了（不碰真实数据） |
 | `python report.py [--period X]` | 正式跑：HTML + JSON 落到 `out/` |
 | `python health_matters.py --no-image` | 只要 JSON 指标，不要 PNG |
+| `python card_html.py --input out/selfreport-<label>.json` | 渲染分享卡（常用语/缺失来源/署名默认全出） |
 | `python promptkit.py --rank` | 看哪个生图模型适合画这份数据（可选） |
+| `python promptkit.py --render-mode image` | 已确认：出 AI 生图提示词包（textless 装饰图 opt-in） |
+| `python promptkit.py --render-mode html` | 已确认：走 HTML 模板渲染 |
 | `python probe.py --json` | 底层探测（等价 doctor，机器更友好） |
 
 ## 9. 不要再做的事

@@ -131,10 +131,12 @@ def main():
         # 在有数据的临时环境下 promptkit 能真的出产物（不是空跑）
         home1 = fixture_openclaw_home(os.path.join(tmp, "oc1"))
         out_dir = os.path.join(tmp, "pk_out")
+        # --render-mode image = 显式确认「AI 生图」方式（默认 ask 会打确认提示退出）
         rc, so, se = run([PY, "promptkit.py", "--period", "day",
                           "--date", "2026-10-20",
                           "--home", home1, "--agent", "main",
                           "--style", "A", "--model", "ideogram",
+                          "--render-mode", "image",
                           "--out-dir", out_dir])
         md_file = os.path.join(out_dir, "2026-10-20-A.md")
         check("promptkit --home <fixture> 出 md",

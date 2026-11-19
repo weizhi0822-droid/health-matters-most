@@ -424,7 +424,8 @@ def main():
         print("\n== report HTML dedup section chinese-only ==")
         rc, so, se = run([PY, "report.py", "--home", leak_home,
                           "--agent", "*", "--date", "2026-10-20",
-                          "--period", "day"])
+                          "--period", "day",
+                          "--out", os.path.join(tmp, "report-427.html")])
         check("report rc=0", rc == 0, "rc=%d se=%r" % (rc, se[:200]))
         # 找到 html 路径，检查 dedup section
         out_html = so.strip().splitlines()[-1]

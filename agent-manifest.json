@@ -2,7 +2,7 @@
   "schema": "health-matters-most/agent-manifest@1",
   "name": "health-matters-most",
   "display_name": "健康最重要 · Health Matters Most",
-  "version": "2.1.1",
+  "version": "2.4.2",
   "summary_zh": "统计人被 AI 消耗了多少时间和注意力；从本机 AI 工具的会话记录离线生成单文件 HTML 自省报告。",
   "homepage_docs": {
     "agent_protocol": "AGENTS.md",
@@ -61,6 +61,14 @@
     "never_upload_quotes": true
   },
   "entrypoints": {
+    "inventory": {
+      "command": ["python", "report.py"],
+      "also": ["python", "-c", "import probe; print(probe.describe_inventory(probe.inventory()))"],
+      "description_zh": "默认入口（无参数）：轻量清点本机有哪些数据源（OpenClaw agent id、其他平台约定路径）。只查路径/元数据存在性，不读正文、不做 SQL COUNT、不 fallback 全平台、不出图；打印推荐命令后 exit=0。显式 --platform/--agent/--home/--path/--period 等旗标才视为已选择、进入真实扫描。",
+      "read_only": true,
+      "reads_bodies": false,
+      "exit_codes": {"0": "清点完成（含未检测到的情况）"}
+    },
     "doctor": {
       "command": ["python", "report.py", "--doctor", "--json"],
       "also": ["python", "probe.py", "--json"],
@@ -104,8 +112,9 @@
       "exit_codes": {"0": "成功", "2": "Pillow 缺失 / 参数错 / 无数据"}
     },
     "prompts": {
-      "command": ["python", "promptkit.py", "--period", "week", "--style", "A", "--model", "all"],
-      "description_zh": "生成本周指标的生图提示词包（按目标模型分别适配）。",
+      "command": ["python", "promptkit.py", "--period", "week", "--render-mode", "image", "--style", "A", "--model", "all"],
+      "description_zh": "已确认出图方式=AI 生图时：生成本周指标的生图提示词包（按目标模型分别适配）。默认 --render-mode ask 会先与用户确认。",
+      "render_mode_gate": "ask|image|html；ask 为默认，TTY 交互/非交互打印 CONFIRM_REQUIRED 后退出",
       "source_data_read_only": true,
       "writes_artifacts": true,
       "writes": ["out/prompts/<label>-<style>.md", "out/prompts/<label>-<style>-<model>.txt"]
@@ -114,6 +123,11 @@
       "command": ["python", "promptkit.py", "--rank"],
       "description_zh": "看哪个生图模型最适合画当前指标（按中文+精确数字渲染能力排序）。",
       "read_only": true
+    },
+    "share_card_html": {
+      "command": ["python", "card_html.py", "--input", "out/selfreport-<label>.json", "--html-out", "out/card-<label>.html", "--png-out", "out/card-<label>.png"],
+      "description_zh": "HTML 分享卡：10 主题（auto/warm/midnight/starlight/morandi/cyber/forest/matcha/sunset/peach/lavender）× 8 版式（auto/A–H）；未指定时按数据气质确定性选择，--seed 固定复现。v2.4.2 起 report --json 默认内嵌 terms/keywords/missing_sources/scope/breakdown，常用语+缺失来源+多Agent排行+24h节律+署名全部自动渲染，无需 --keywords/--missing-sources 手工补料。--ink-art 是 textless 装饰图（AI 生图产物）的可选页眉，opt-in 且仅在用户已确认出图时传。",
+      "writes_artifacts": true
     },
     "local_server": {
       "command": ["python", "server.py", "--port", "8787"],
@@ -161,13 +175,16 @@
     "doctor exit=2（参数/环境错误）→ 先按 docs/troubleshooting.md 修复（多半是路径不存在或参数错），修复后再跑 doctor；不要带着 exit=2 继续生成报告",
     "用户要求 --raw → 先警告再执行",
     "需要 Pillow 但用户没要出图 → 不自动安装，告知 pip install Pillow",
-    "所有适配器都报 collect.errors → 把错误原文给用户，不替他换数据源"
+    "所有适配器都报 collect.errors → 把错误原文给用户，不替他换数据源",
+    "出正式图之前 → 先与用户确认 HTML 模板渲染还是 AI 生图；promptkit.py 默认 --render-mode ask，显式 image|html 才视为已选"
   ],
   "prohibited_actions": [
     "修改任何源日志文件（adapters/ 只读）",
     "把会话原文 / 报告上传到任何远程服务",
     "调用外部网络 API",
     "未登记的 canonical namespace 前缀注册到生产代码",
-    "把真实 API key / token / open_id 写进代码、注释、commit"
+    "把真实 API key / token / open_id 写进代码、注释、commit",
+    "未经用户确认自动调用外部生图 API（--render-mode ask 未决时不得生图）",
+    "对默认入口做全盘/盘符级扫描（探测仅限已知平台路径与显式命名根，有界遍历跳过软链）"
   ]
 }

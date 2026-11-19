@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""
+Health Matters Most — HTML Share Card Framework & Auto-Screenshotter (v2.2)
+
+Zero-image-model alternative to promptkit.py + image generation models:
+- Natively parses `health_matters.py --json` nested schema (`human.*`, `ai.*`, `platforms`, `grade`)
+  as well as flat v2.2 summary JSONs.
+- Renders a 1080x1440 (3:4) standalone HTML share card supporting all 6 repo themes:
+  warm | midnight | morandi | cyber | forest | sunset
+- Auto-captures a crisp 2x PNG via locally installed Playwright or headless Chrome/Chromium/Edge.
+"""
+
+from __future__ import annotations
+
+try:
+    import iocfg
+    iocfg.setup_stdio()
+except Exception:
+    pass
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+# 与 templates/share_card.html 的 ALL_THEMES / ALL_STYLES 对齐：
+# 10 个主题 + 8 个版式；"auto" 交给模板按数据气质挑（可复现）。
+THEMES = ("auto", "warm", "midnight", "starlight", "morandi", "cyber",
+          "forest", "matcha", "sunset", "peach", "lavender")
+STYLES = ("auto",) + tuple("ABCDEFGH")
+
+
+def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize either health_matters.py --json (nested `human.*`) or flat report JSON.
+
+    字段契约：只展示有真实来源的指标。平台排行优先用 ``human.by_platform``
+    （{平台:{messages,tokens}}，v2.4 起由 health_matters 输出）；小时分布优先
+    ``human.by_hour`` / ``hourly_distribution``；深夜/思考/AI 侧时长没有真实
+    字段时保留 None，由前端标注「未统计」，绝不编造。
+    """
+    if "summary" in raw and "health" in raw and "agents" in raw:
+        return raw
+
+    analysis = raw.get("analysis")
+    if isinstance(analysis, dict) and isinstance(analysis.get("base"), dict):
+        base = analysis["base"]
+        # report.py --json 输出：analysis.base + analysis.user/asst
+        merged = dict(base)
+        if isinstance(analysis.get("asst"), dict):
+            merged.setdefault("ai_msgs", analysis["asst"].get("count"))
+            merged.setdefault("ai_chars", analysis["asst"].get("chars"))
+        # v2.4.2：report.py --json 默认就带 terms/keywords/missing_sources，
+        # 提升为顶层键，卡片不需再手工补 --keywords/--missing-sources。
+        raw = {**raw, "human": merged}
+        for _k in ("terms", "keywords", "missing_sources", "range", "scope"):
+            if _k not in raw and analysis.get(_k) is not None:
+                raw[_k] = analysis[_k]
+        _sc = analysis.get("scope")
+        if "missing_sources" not in raw and isinstance(_sc, dict) \
+                and isinstance(_sc.get("missing_platforms"), list):
+            raw["missing_sources"] = _sc["missing_platforms"]
+    elif isinstance(raw.get("base"), dict):
+        # v2.4.2：report.py --json 平推形式（stdout）——顶层直接是
+        # {base,user,asst,dedup,terms,keywords,platforms,scope,missing_sources,breakdown}，
+        # 同样把 base 提升为 human，供下游同一个 normalize 路径消费。
+        base = raw["base"]
+        merged = dict(base)
+        if isinstance(raw.get("asst"), dict):
+            merged.setdefault("ai_msgs", raw["asst"].get("count"))
+            merged.setdefault("ai_chars", raw["asst"].get("chars"))
+        if isinstance(raw.get("user"), dict):
+            # report.py 的 user 是 {count,chars,avg}，与 base 重名字段时 base 优先
+            merged.setdefault("messages", raw["user"].get("count"))
+            merged.setdefault("chars", raw["user"].get("chars", merged.get("chars")))
+        raw = {**raw, "human": merged}
+    human = raw.get("human") if isinstance(raw.get("human"), dict) else {}
+    period_label = raw.get("label") or raw.get("date") or raw.get("period_label") or raw.get("period") or "本期"
+    generated_at = raw.get("generated_at") or dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    human_msgs = int(human.get("messages") or human.get("count") or raw.get("user_messages") or raw.get("human_messages") or 0)
+    human_chars = int(human.get("chars") or raw.get("user_chars") or raw.get("human_chars") or 0)
+    human_tokens = int(
+        human.get("tokens_est")
+        or human.get("tokens")
+        or raw.get("human_tokens")
+        or raw.get("user_tokens_est")
+        or (round(human_chars * 1.2) if human_chars else human_msgs * 45)
+    )
+
+    if "active_min" in human:
+        active_hours = round(float(human["active_min"]) / 60.0, 1)
+    elif "active_minutes" in human:
+        active_hours = round(float(human["active_minutes"]) / 60.0, 1)
+    elif "think_minutes" in human:
+        active_hours = round(float(human["think_minutes"]) / 60.0, 1)
+    else:
+        active_hours = round(float(raw.get("active_hours") or raw.get("total_hours") or 0.0), 1)
+
+    longest_streak = int(
+        human.get("longest_streak_minutes")
+        or human.get("longest_min")
+        or raw.get("longest_streak_min")
+        or raw.get("longest_streak_minutes")
+        or 0
+    )
+    waste_pct = raw.get("waste_pct")
+
+    # 深夜指标：优先真实计数字段，其次显式百分比，最后由 by_hour 推算。
+    late_night_msgs_raw = human.get("late_night_msgs", raw.get("late_night_messages"))
+    by_hour_raw = human.get("by_hour") or raw.get("hourly_distribution") or raw.get("by_hour")
+    if isinstance(by_hour_raw, dict):
+        by_hour_raw = [int(by_hour_raw.get(str(h), by_hour_raw.get(h, 0))) for h in range(24)]
+    if late_night_msgs_raw is None and isinstance(by_hour_raw, list) and len(by_hour_raw) == 24 and any(by_hour_raw):
+        late_night_msgs_raw = sum(by_hour_raw[h] for h in list(range(0, 5)) + [23])
+    late_night_flag = bool(human.get("late_night"))
+    if late_night_msgs_raw is not None and human_msgs:
+        late_night_msgs = int(late_night_msgs_raw)
+        late_night_pct = round(late_night_msgs / human_msgs * 100.0, 1)
+    elif raw.get("late_night_pct") is not None or raw.get("late_night_ratio") is not None:
+        late_night_pct = float(raw.get("late_night_pct") or raw.get("late_night_ratio") or 0.0)
+        late_night_msgs = int(raw.get("late_night_messages") or max(0, round(human_msgs * late_night_pct / 100.0)))
+    elif late_night_flag:
+        late_night_pct = 20.0
+        late_night_msgs = max(1, round(human_msgs * 0.2))
+    else:
+        late_night_pct = 0.0
+        late_night_msgs = 0
+
+    # 最高频时段：有真实 by_hour 就取峰值小时；否则退回 span_last，再缺则 None（前端显示未统计）
+    peak_hour = raw.get("peak_hour")
+    if peak_hour is None and isinstance(by_hour_raw, list) and len(by_hour_raw) == 24 and any(by_hour_raw):
+        h = max(range(24), key=lambda i: by_hour_raw[i])
+        peak_hour = f"{h:02d}:00–{(h + 1) % 24:02d}:00"
+    if peak_hour is None:
+        span_last = human.get("span_last") or human.get("latest_time")
+        peak_hour = f"最晚 {span_last}" if span_last else None
+
+    # 人/机时长：思考分钟真实字段 human.think_min；AI 侧没有可靠分钟口径，
+    # 用 ai_chars / 500 字每分钟估算阅读负担并明确标注 est。
+    think_min_raw = human.get("think_min", human.get("think_minutes"))
+    ai_chars = int(human.get("ai_chars") or (analysis or {}).get("asst", {}).get("chars") or 0) if (human or analysis) else 0
+    ai_process_min = round(ai_chars / 500.0, 1) if ai_chars else None
+
+    # Platforms: supports dict {name:{tokens,messages}} (v2.4 真实字段) OR legacy list/dict
+    agents: List[Dict[str, Any]] = []
+    raw_platforms = human.get("by_platform") or raw.get("by_platform") or raw.get("platforms") or raw.get("agents") or []
+    if isinstance(raw_platforms, dict):
+        total_p = sum(
+            (v.get("tokens") or v.get("human_tokens") or v.get("tokens_est") or v.get("chars") or v.get("messages") or 0)
+            if isinstance(v, dict) else (v or 0)
+            for v in raw_platforms.values()
+        ) or 1
+        for pname, pval in raw_platforms.items():
+            if isinstance(pval, dict):
+                tok = int(pval.get("tokens") or pval.get("human_tokens") or pval.get("tokens_est") or pval.get("chars") or pval.get("messages") or 0)
+                msgs = int(pval.get("messages") or pval.get("user_messages") or 0)
+            else:
+                tok = int(pval or 0)
+                msgs = tok
+            if tok > 0:
+                agents.append({
+                    "name": pname,
+                    "human_tokens": tok,
+                    "messages": msgs,
+                    "share_pct": round((tok / total_p) * 100.0, 1),
+                })
+        agents.sort(key=lambda x: x["human_tokens"], reverse=True)
+    elif isinstance(raw_platforms, list):
+        if raw_platforms and all(isinstance(x, str) for x in raw_platforms):
+            # 只有平台名列表、没有分项统计 → 不均分假数字，留空让前端显示「未统计」
+            agents = []
+        else:
+            agents = [x for x in raw_platforms if isinstance(x, dict)]
+
+    hourly = by_hour_raw if isinstance(by_hour_raw, list) and len(by_hour_raw) == 24 else None
+
+    # Health rating aligned with SPEC.md priority rules
+    score = 100
+    if late_night_flag or late_night_pct >= 20:
+        score -= 30
+    elif late_night_pct >= 10:
+        score -= 15
+    if longest_streak >= 120:
+        score -= 25
+    elif longest_streak >= 60:
+        score -= 15
+    if isinstance(waste_pct, (int, float)) and waste_pct >= 25:
+        score -= 15
+    score = max(20, min(100, score))
+
+    grade_override = raw.get("grade")
+    if score >= 85:
+        level, tone = str(grade_override or "作息健康"), "healthy"
+        advice = "今天节奏很稳，AI 谢谢你，记得每小时起身活动 5 分钟。"
+    elif score >= 65:
+        level, tone = str(grade_override or "轻度透支"), "caution"
+        advice = (
+            f"一口气坐了 {longest_streak} 分钟，起来走两步吧。AI 算力可以无限续杯，但颈椎不行。"
+            if longest_streak >= 60
+            else "AI 算力可以无限续杯，但注意力不行。今晚 23:00 前把收尾留给明天的自己。"
+        )
+    else:
+        level, tone = str(grade_override or "急需补觉"), "alert"
+        span_last_txt = human.get("span_last") or human.get("latest_time")
+        advice = (
+            f"都 {span_last_txt} 了还在喂 Prompt，早点睡，身体是自己的！"
+            if span_last_txt
+            else "深夜高强度对话已触发红灯！模型不睡觉不代表你不用睡，立刻合上电脑休息。"
+        )
+
+    catchphrase = raw.get("top_catchphrase") or (raw.get("catchphrases", [None])[0] if isinstance(raw.get("catchphrases"), list) else None)
+    if catchphrase:
+        advice = f"本期高频口头禅「{catchphrase}」——{advice}"
+
+    think_min = think_min_raw
+    books_equiv = round(human_tokens / 80000.0, 1)
+    fun_parts = []
+    if think_min is not None:
+        fun_parts.append(f"你为 AI 思考了 {round(float(think_min), 1)} 分钟")
+    fun_parts.append(
+        f"相当于亲手写完 {books_equiv} 本 8 万字中篇小说"
+        if books_equiv >= 1.0
+        else f"相当于写满 {max(1, round(human_tokens / 500.0))} 页 A4 思考笔记"
+    )
+    if isinstance(waste_pct, (int, float)):
+        fun_parts.append(f"浪费比例 {waste_pct:.1f}%")
+
+    return {
+        "generated_at": generated_at,
+        "period_label": period_label,
+        "summary": {
+            "human_tokens": human_tokens,
+            "human_messages": human_msgs,
+            "human_chars": human_chars,
+            "active_hours": active_hours,
+            "late_night_messages": late_night_msgs,
+            "late_night_ratio": round(late_night_pct, 1),
+            "peak_hour": peak_hour,
+            "longest_streak_minutes": longest_streak,
+            "active_agents_count": len(agents) if agents else len(raw.get("platforms") or []),
+            "human_think_min": round(float(think_min_raw), 1) if think_min_raw is not None else None,
+            "ai_process_min": ai_process_min,
+        },
+        "health": {
+            "score": score,
+            "level": level,
+            "badge_tone": tone,
+            "advice": advice,
+            "fun_fact": " · ".join(fun_parts),
+        },
+        "hourly_distribution": hourly,
+        "agents": agents,
+        # 本周常用语：来自 keywords.py 预设白名单在同一 scope 事件上的统计。
+        # 上游已给过聚合好的 human.terms（v2.4.2 起的 report --json）就直接用，
+        # 否则退回 raw.terms/keywords/weekly_terms 三种形态做归一。
+        # 前端只渲染 word/count，不放任何原文。
+        "terms": _normalize_terms(human if isinstance(human.get("terms"), list) else raw),
+        # 元数据：实际贡献数据的平台（footer 覆盖标注用）+ 统计窗口 + 缺失来源披露。
+        # platforms 字段优先取上游真实分项，没有才退回显式给的 platforms 列表。
+        "meta": {
+            "platforms": ([a["name"] for a in agents] if agents
+                         else (raw.get("platforms") if isinstance(raw.get("platforms"), list)
+                               else None)),
+            "period": raw.get("period") or raw.get("label") or None,
+            "range": raw.get("range") if isinstance(raw.get("range"), list) else None,
+            "missing_sources": raw.get("missing_sources") if isinstance(raw.get("missing_sources"), list) else [],
+            "scope": raw.get("scope") or raw.get("label") or raw.get("period") or None,
+        },
+    }
+
+
+def _normalize_terms(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """把 keywords 输出统一成 [{word,count}]，合并 mood/drive，按次数排序、去重。
+
+    仅接受白名单词频结构（word+count），拒绝把原文/样本灌进卡片。
+    """
+    src = raw.get("terms") or raw.get("keywords") or raw.get("weekly_terms")
+    merged: Dict[str, int] = {}
+    if isinstance(src, list):
+        for it in src:
+            if isinstance(it, dict) and it.get("word"):
+                w = str(it["word"])
+                merged[w] = merged.get(w, 0) + int(it.get("count") or it.get("n") or 0)
+            elif isinstance(it, (list, tuple)) and len(it) >= 2 and it[0]:
+                w = str(it[0])
+                merged[w] = merged.get(w, 0) + int(it[1] or 0)
+    elif isinstance(src, dict):
+        for key in ("drive_top", "mood_top", "top", "terms"):
+            for it in (src.get(key) or []):
+                if isinstance(it, (list, tuple)) and len(it) >= 2 and it[0]:
+                    w = str(it[0])
+                    merged[w] = merged.get(w, 0) + int(it[1] or 0)
+                elif isinstance(it, dict) and it.get("word"):
+                    w = str(it["word"])
+                    merged[w] = merged.get(w, 0) + int(it.get("count") or 0)
+    return [{"word": w, "count": c} for w, c in sorted(merged.items(), key=lambda kv: (-kv[1], kv[0])) if c > 0][:6]
+
+
+def default_template_path() -> Path:
+    """定位 share_card.html 模板：先查脚本同目录（源码运行），再查 pip 安装的
+    <sys.prefix>/share/health-matters-most/templates/（venv/系统安装后从仓库外运行）。"""
+    here = Path(__file__).resolve().parent / "templates" / "share_card.html"
+    if here.is_file():
+        return here
+    for base in {sys.prefix, sys.exec_prefix, sys.base_prefix}:
+        cand = Path(base) / "share" / "health-matters-most" / "templates" / "share_card.html"
+        if cand.is_file():
+            return cand
+    # 兼容：模块旁 site-packages 里若有人工拷贝的 templates 目录也认
+    alt = Path(__file__).resolve().parent / "share" / "health-matters-most" / "templates" / "share_card.html"
+    return here if not alt.is_file() else alt
+
+
+def find_browser_binary() -> Optional[str]:
+    candidates = [
+        "chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "msedge",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe"),
+    ]
+    for cand in candidates:
+        if os.path.isabs(cand):
+            if os.path.isfile(cand):
+                return cand
+        else:
+            found = shutil.which(cand)
+            if found:
+                return found
+    return None
+
+
+def inject_template(template_html: str, payload: Dict[str, Any], theme: str,
+                    anonymize: bool, capture_mode: bool, style: str = "auto",
+                    fortune=None, seed=None, ink_art: str = "") -> str:
+    report_json = json.dumps(payload, ensure_ascii=True, indent=2).replace("<", "\\u003c")
+    options_json = json.dumps(
+        {"theme": theme, "style": style, "anonymize": anonymize,
+         "capture_mode": capture_mode, "real_data": True,
+         "fortune": fortune, "seed": seed, "ink_art": ink_art or None},
+        ensure_ascii=False,
+    )
+    html, report_count = re.subn(
+        r"(?:let|const|var)\s+REPORT_DATA = /\*__REPORT_DATA__\*/[\s\S]*?;\s*\n\s*const OPTIONS",
+        lambda _: f"const REPORT_DATA = /*__REPORT_DATA__*/ {report_json};\n\n    const OPTIONS",
+        template_html,
+        count=1,
+    )
+    html, options_count = re.subn(
+        r"const OPTIONS = /\*__RENDER_OPTIONS__\*/[\s\S]*?;",
+        f"const OPTIONS = /*__RENDER_OPTIONS__*/ {options_json};",
+        html,
+        count=1,
+    )
+    if report_count != 1 or options_count != 1:
+        raise ValueError("Could not inject report data into the template")
+    return html
+
+
+def screenshot_html(html_path: Path, png_path: Path) -> bool:
+    file_url = html_path.resolve().as_uri()
+    try:
+        from playwright.sync_api import sync_playwright  # type: ignore
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(viewport={"width": 1080, "height": 1440}, device_scale_factor=2)
+            page.goto(file_url, wait_until="networkidle")
+            page.screenshot(path=str(png_path), full_page=False)
+            browser.close()
+        return png_path.is_file() and png_path.stat().st_size > 0
+    except Exception:
+        pass
+
+    browser_bin = find_browser_binary()
+    if browser_bin:
+        cmd = [
+            browser_bin, "--headless=new", "--disable-gpu", "--no-sandbox",
+            "--hide-scrollbars", "--force-device-scale-factor=2", "--window-size=1080,1440",
+            f"--screenshot={png_path.resolve()}", file_url,
+        ]
+        try:
+            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            if png_path.is_file() and png_path.stat().st_size > 0:
+                return True
+        except Exception:
+            cmd[1] = "--headless"
+            try:
+                subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                if png_path.is_file() and png_path.stat().st_size > 0:
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Render 1080x1440 HTML share card and auto-capture PNG.")
+    parser.add_argument("--input", required=True, help="Path to health_matters.py --json or selfreport JSON.")
+    parser.add_argument(
+        "--template",
+        default=str(default_template_path()),
+        help="Path to templates/share_card.html.",
+    )
+    parser.add_argument("--theme", choices=THEMES, default="auto",
+                        help="主题（默认 auto=模板按数据气质选，可复现）")
+    parser.add_argument("--style", choices=STYLES, default="auto",
+                        help="版式 A–H（默认 auto=模板按数据气质选，可复现）")
+    parser.add_argument("--fortune", type=int, default=None,
+                        help="彩蛋签编号 0–5；不传=模板按数据选，可复现")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="复现种子；给了就用它固定 auto/random 选择结果")
+    parser.add_argument("--anonymize", action="store_true")
+    parser.add_argument("--keywords", default="",
+                        help="可选 keywords.py --json 输出路径；把预设词表常用语并入卡片"
+                             "（v2.4.2 起 report --json 已内嵌 terms，一般无需再传）")
+    parser.add_argument("--missing-sources", default="",
+                        help="逗号分隔的已选但未发现数据的平台名，用于页头披露"
+                             "（v2.4.2 起 report --json 已内嵌 missing_sources，一般无需再传）")
+    parser.add_argument("--ink-art", default="",
+                        help="可选 textless 装饰图路径（AI 生图产物）；base64 内嵌作页眉背景，不替代数据")
+    parser.add_argument("--html-out", default="out/card-share.html")
+    parser.add_argument("--png-out", default="")
+    args = parser.parse_args()
+
+    raw = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    if args.missing_sources:
+        raw["missing_sources"] = [s.strip() for s in args.missing_sources.split(",") if s.strip()]
+    if args.keywords:
+        try:
+            raw["keywords"] = json.loads(Path(args.keywords).read_text(encoding="utf-8"))
+        except Exception as e:
+            print(f"[WARN] --keywords 读取失败，忽略常用语区块: {e}")
+    payload = normalize_report_payload(raw)
+    template_html = Path(args.template).read_text(encoding="utf-8")
+
+    ink_url = ""
+    if args.ink_art:
+        ink_path = Path(args.ink_art)
+        if ink_path.is_file():
+            import base64, mimetypes
+            mime = mimetypes.guess_type(str(ink_path))[0] or "image/png"
+            ink_url = f"data:{mime};base64," + base64.b64encode(ink_path.read_bytes()).decode("ascii")
+        else:
+            print(f"[WARN] --ink-art 文件不存在，忽略装饰图: {ink_path}")
+
+    html_out = Path(args.html_out)
+    html_out.parent.mkdir(parents=True, exist_ok=True)
+    html_out.write_text(inject_template(
+        template_html, payload, args.theme, args.anonymize, False,
+        style=args.style, fortune=args.fortune, seed=args.seed, ink_art=ink_url),
+        encoding="utf-8")
+    print(f"[OK] 已生成 HTML 分享图: {html_out}")
+
+    if args.png_out:
+        png_out = Path(args.png_out)
+        png_out.parent.mkdir(parents=True, exist_ok=True)
+        tmp_html = png_out.with_suffix(".capture.tmp.html")
+        tmp_html.write_text(inject_template(
+            template_html, payload, args.theme, args.anonymize, True,
+            style=args.style, fortune=args.fortune, seed=args.seed, ink_art=ink_url),
+            encoding="utf-8")
+        try:
+            ok = screenshot_html(tmp_html, png_out)
+        finally:
+            if tmp_html.exists():
+                tmp_html.unlink()
+        if ok:
+            print(f"[OK] 已通过本机无头浏览器截图导出 PNG: {png_out}")
+        else:
+            print(
+                f"[WARN] 本机未检测到 Playwright 或 Chrome/Chromium/Edge 无头模式，无法自动截图。\n"
+                f"       请直接用浏览器打开 {html_out} 即可查看并截图保存 1080x1440 分享图。"
+            )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

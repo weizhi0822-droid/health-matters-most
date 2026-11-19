@@ -23,7 +23,7 @@ CN = dt.timezone(dt.timedelta(hours=8))
 
 # 已支持的平台名白名单（health_matters/report 共用，P0-5）
 KNOWN_PLATFORMS = ("auto", "all", "openclaw", "claude-code", "codex",
-                   "gemini-cli", "cursor", "generic")
+                   "gemini-cli", "cursor", "generic", "antigravity", "opencode", "cline", "roo-code")
 
 # ---------------- 可移植：不绑定任何机器的绝对路径 ----------------
 def default_home():
@@ -206,15 +206,70 @@ def parse_day(sessions_dir, day, gap_min=15):
             if role == "user" and t.date() == day]
 
 
-def collect_events(agent, platforms, sessions, home, start, end, paths=None):
-    """按平台选择记录来源，返回 ([events], {platforms})。
+def _selected_missing_platforms(platforms, found, paths=None):
+    """返回 (选中的已知平台, 选中但本次没读到数据的平台)。
 
-    platforms 支持：
-      auto（默认）—— 自动发现本机所有可用平台
-      openclaw    —— 只读 OpenClaw（走快路径）
-      all         —— 所有可用适配器
-      逗号分隔     —— 指定平台
+    仅做确定性推导，不做二次探测：
+    - ``auto``（未显式选择）→ 没有「已选」概念，missing 恒空。
+    - ``all`` → 以 ``adapters.discover.ALL_PLATFORMS`` 为全集口径；
+    - 逗号分隔 → 只计 KNOWN_PLATFORMS 内的名字（未知名在 main 已拒掉）；
+      ``--path`` 下的 ``generic`` 视为路径命中，不再列入 missing；
+    - ``found`` 可以是平台名集合/列表，或带 ``.platform`` 的 Rec 列表。
     """
+    sel_raw = (platforms or "auto").strip()
+    if sel_raw in ("auto", ""):
+        return [], []
+    if sel_raw == "all":
+        try:
+            from adapters.discover import ALL_PLATFORMS
+            selected = list(ALL_PLATFORMS)
+        except Exception:
+            selected = [p for p in KNOWN_PLATFORMS if p not in ("auto", "all")]
+    else:
+        selected = [x.strip() for x in sel_raw.split(",") if x.strip()]
+    selected = [p for p in selected if p in KNOWN_PLATFORMS
+                and p not in ("auto", "all")]
+    seen = set()
+    for f in (found or []):
+        seen.add(getattr(f, "platform", f))
+    missing = [p for p in selected if p not in seen]
+    if paths and "generic" in missing:
+        # --path 存在但 generic 没读到 → 数据为空由上层报错，不归咎「来源缺失」
+        missing = [p for p in missing if p != "generic"]
+    return selected, missing
+
+
+def _terms_block(events):
+    """从同一份已收集事件算「常用语」：复用 keywords 的预设白名单计数。
+
+    返回 ``{"terms": [...], "keywords": {...}}``：
+      - ``terms``    —— ``card_html._normalize_terms`` 能直接消费的
+                        ``[{word, count}]``（mood/drive 合并去重 Top6）；
+      - ``keywords`` —— keywords.analyze 的原样输出（mood_top/drive_top/totals），
+                        供 JSON 下游/报告侧使用。
+    keywords.py 不可用时返回 (None, None)，绝不静默造空结构。
+    """
+    try:
+        import keywords as _kw
+    except Exception:
+        return None, None
+    try:
+        a = _kw.analyze(events)
+    except Exception:
+        return None, None
+    merged = {}
+    for w, n in (a.get("mood_top") or []) + (a.get("drive_top") or []):
+        if not w or not n:
+            continue
+        merged[w] = merged.get(w, 0) + int(n)
+    terms = [{"word": w, "count": c}
+             for w, c in sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))
+             if c > 0][:6]
+    return terms, a
+
+
+def collect_recs(agent, platforms, sessions, home, start, end, paths=None):
+    """按平台选择记录来源，返回窗口内的 [Rec]（保留 platform 字段）。"""
     sel_raw = (platforms or "auto").strip()
 
     # 显式 --path + platform 未指定（auto）时：只读用户给的通用目录，
@@ -239,10 +294,60 @@ def collect_events(agent, platforms, sessions, home, start, end, paths=None):
     # 所有平台统一走 adapters.collect。
     from adapters import collect
     sel = None if sel_raw == "all" else {x.strip() for x in sel_raw.split(",") if x.strip()}
-    recs = collect(sel, home, agent, paths=paths)
-    ev = [(r.ts, r.role, r.text) for r in recs if start <= r.ts.date() <= end]
-    plats = {r.platform for r in recs if start <= r.ts.date() <= end}
+    # start/end 一并传下去：SQLite 适配器把它下推成 WHERE，少扫少攒；
+    # collect 内部累加前还会再过滤一次，数值口径不变。
+    recs = collect(sel, home, agent, paths=paths, start=start, end=end)
+    return [r for r in recs if start <= r.ts.date() <= end]
+
+
+def collect_events(agent, platforms, sessions, home, start, end, paths=None):
+    """按平台选择记录来源，返回 ([events], {platforms})。
+
+    platforms 支持：
+      auto（默认）—— 自动发现本机所有可用平台
+      openclaw    —— 只读 OpenClaw（走快路径）
+      all         —— 所有可用适配器
+      逗号分隔     —— 指定平台
+    """
+    recs = collect_recs(agent, platforms, sessions, home, start, end, paths=paths)
+    ev = [(r.ts, r.role, r.text) for r in recs]
+    plats = {r.platform for r in recs}
     return ev, plats
+
+
+def breakdown_stats(recs):
+    """从窗口内 Rec 计算分享卡用的派生指标（全部基于真实记录，无数据则缺省）。
+
+    返回 dict：
+      by_platform      —— {平台: {"messages": n, "tokens": est}}（人类消息口径）
+      by_hour          —— 24 长度人类消息小时分布
+      late_night_msgs  —— 23:00–05:00 人类消息数
+      ai_msgs/ai_chars —— AI 侧条数与字数（供人机杠杆等字段）
+    """
+    human = [(r.ts, r.text) for r in recs if r.role == "user"]
+    by_platform = {}
+    for r in recs:
+        if r.role != "user":
+            continue
+        slot = by_platform.setdefault(r.platform or "unknown",
+                                      {"messages": 0, "tokens": 0})
+        slot["messages"] += 1
+        slot["tokens"] += est_tokens(r.text or "")
+
+    by_hour = [0] * 24
+    late = 0
+    for t, _ in human:
+        by_hour[t.hour] += 1
+        if t.hour >= 23 or t.hour < 5:
+            late += 1
+    ai = [(r.ts, r.text) for r in recs if r.role == "assistant"]
+    return {
+        "by_platform": by_platform,
+        "by_hour": by_hour,
+        "late_night_msgs": late,
+        "ai_msgs": len(ai),
+        "ai_chars": sum(len(c) for _, c in ai),
+    }
 
 
 # ---------------- 计算 ----------------
@@ -549,7 +654,7 @@ def build_model(period, s, start, end, line, platforms=None):
         items = [("你按下的指令", str(s["count"]), "条"),
                  ("你自己敲的字", str(s["chars"]), "字"),
                  ("最长连坐", f"{s['longest_min']:.0f}", "分钟"),
-                 ("你为它想的", f"{s['think_min']:.0f}", "分钟")]
+                 ("你为它想的(估)", f"{s['think_min']:.0f}", "分钟")]
         footers = [f"人的输出 token ≈ {s['tokens']} · 在线跨度 {s['span_min'] / 60:.1f}h",
                    "健康最重要 · 由 OpenClaw 会话记录生成 · 开源"]
     else:
@@ -613,6 +718,25 @@ def main():
     ap.add_argument("--raw", action="store_true",
                     help="dedup 冲突元数据不脱敏（默认已脱敏 event_key/source_id/路径/数字/凭据）")
     a = ap.parse_args()
+    agent_selected = any(arg == "--agent" or arg.startswith("--agent=") for arg in sys.argv[1:])
+    if a.platform == "auto" and (agent_selected or a.home) and not a.path:
+        a.platform = "openclaw"
+
+    if not (a.path or a.home or a.platform != "auto" or a.agent != ap.get_default("agent")) and not a.date:
+        try:
+            import probe as _probe
+            _inv = _probe.inventory()
+            _safe = _probe.describe_inventory(_inv, default_period=a.period)
+        except Exception as e:
+            _safe = ("本机数据清点失败：{}\n"
+                     "请显式给 --platform / --agent / --home / --path /"
+                     " --period 后重试。".format(e))
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+        print(_safe)
+        return 0
 
     if getattr(a, "raw", False):
         sys.stderr.write(
@@ -668,6 +792,11 @@ def main():
                 sys.stderr.write("✗ 输出目录 {!r} 创建失败：{}\n".format(_d, e))
                 sys.exit(2)
 
+    if not (a.path or a.home or a.platform != "auto" or a.agent != ap.get_default("agent")):
+        import probe
+        print(probe.describe_inventory(probe.inventory(a.home), default_period=a.period))
+        return 0
+
     anchor = (dt.datetime.strptime(a.date, "%Y-%m-%d").date() if a.date
               else dt.datetime.now(CN).date())
     start, end, label, line = resolve_range(a.period, anchor)
@@ -675,8 +804,10 @@ def main():
 
     # load_records(sess) 旧调用已删：sess 只代表“用户显式给的 sessions 目录”，
     # agent=* 时为 None；统一数据通路在 collect_events → adapters.collect。
-    events, platforms = collect_events(a.agent, a.platform, sess, a.home, start, end,
-                                       paths=getattr(a, 'path', None))
+    recs = collect_recs(a.agent, a.platform, sess, a.home, start, end,
+                        paths=getattr(a, 'path', None))
+    events = [(r.ts, r.role, r.text) for r in recs]
+    platforms = {r.platform for r in recs}
     s = compute_window(events, a.gap_min, a.think_gap_min)
 
     # 空数据保护（P0-5）：不再写「看起来合法」的空 JSON 然后 exit=0。
@@ -695,6 +826,25 @@ def main():
                "range": [start.isoformat(), end.isoformat()],
                "agent": a.agent, "platforms": sorted(platforms),
                "human": _jsonable(s)}
+    # 分享卡字段契约：平台排行 / 24h 分布 / 深夜占比全部来自真实记录，
+    # 由 card_html 直接消费；缺记录时字段留空数组/零值，由前端显式标注「未统计」。
+    payload["human"].update(_jsonable(breakdown_stats(recs)))
+
+    # 阶段2.4.2 默认口径补全（不再要求 --keywords / --missing-sources 手工补料）：
+    # 常用语从同一份已收集事件按 keywords 预设白名单统计；缺失来源按
+    # 「显式选择的平台 vs 实际读到数据的平台」确定性推导。
+    _terms, _kwres = _terms_block(events)
+    if _terms is not None:
+        payload["human"]["terms"] = _terms
+    if _kwres is not None:
+        payload["keywords"] = _kwres
+    _sel, _missing = _selected_missing_platforms(a.platform, platforms,
+                                                 paths=getattr(a, "path", None))
+    if _sel:
+        payload["scope"] = {"selected_platforms": _sel,
+                            "missing_platforms": _missing}
+    if _missing:
+        payload["missing_sources"] = _missing
     # 阶段2b：复用 report._conflicts_safe —— event_key/source_id/agent_id/
     # session_id 默认走 redact.mask，不出现真实路径或原文；--raw 才透传。
     try:
@@ -754,10 +904,13 @@ def main():
             out_payload["dedup"] = dedup_summary
         print(json.dumps(out_payload, ensure_ascii=False, indent=2))
 
-    if a.no_image:
+    if a.no_image or not a.out:
         with open(jout, "w", encoding="utf-8") as fh:
             json.dump(payload, fh, ensure_ascii=False, indent=2)
         info(jout)
+        if not a.json:
+            info(f"{line} | 你的消息 {s['count']} 条 | 约 {s['tokens']} token")
+            info("[CONFIRM_REQUIRED] 未生成 HTML，请先确认 AI 出图方式（生图或模板）")
         return
 
     out = a.out or os.path.join(DEFAULTS["out_dir"], f"health-{label}.png")
@@ -766,12 +919,13 @@ def main():
         json.dump(payload, fh, ensure_ascii=False, indent=2)
     info(out)
     info(jout)
-    info("⚠️  程序化渲染=低保真占位，非成品。出正式图前请先与使用者确认用哪个生图模型"
-         "（再用 SPEC.md 模板套指标出图）。")
+    info("⚠️  程序化渲染=低保真占位，非成品。出正式图前请先与使用者确认出图方式："
+         "AI 生图（promptkit.py --render-mode image）或 HTML 模板（card_html.py / "
+         "promptkit.py --render-mode html）——未经确认不要擅自生图。")
     if s:
         info(f"[{label}] {PERIOD_CN[a.period]} 指令 {s['count']} 条 · 敲字 {s['chars']} · "
-             f"≈{s['tokens']} token · 活跃 {s['active_min'] / 60:.1f}h · "
-             f"最长连坐 {s['longest_min']:.0f}min · 想 {s['think_min']:.0f}min · "
+             f"≈{s['tokens']} token(估) · 活跃 {s['active_min'] / 60:.1f}h · "
+             f"最长连坐 {s['longest_min']:.0f}min · 想 {s['think_min']:.0f}min(估) · "
              f"活跃 {s['active_days']} 天 · {health_line(s, a.period)}")
     else:
         info(f"[{label}] 无数据")

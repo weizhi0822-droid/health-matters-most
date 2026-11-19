@@ -1,6 +1,6 @@
 [project]
 name = "health-matters-most"
-version = "2.1.1"
+version = "2.4.2"
 description = "统计人的消耗而不是 AI 的消耗：本地自省报告 + 分享卡片"
 readme = "README.md"
 license = { text = "MIT" }
@@ -21,5 +21,18 @@ build-backend = "setuptools.build_meta"
 # 自动发现报 "Multiple top-level packages"，显式声明要装的内容。
 [tool.setuptools]
 py-modules = ["health_matters", "probe", "report", "redact", "shoot",
-              "promptkit", "trend", "keywords", "server", "iocfg"]
+              "promptkit", "trend", "keywords", "server", "iocfg", "card_html"]
 packages = ["adapters"]
+
+# card_html.py 默认模板随 wheel 分发，装在 <venv>/share/health-matters-most/templates/
+[tool.setuptools.data-files]
+"share/health-matters-most/templates" = ["templates/share_card.html"]
+"share/health-matters-most/examples"  = ["examples/demo-chat.jsonl"]
+"share/health-matters-most/docs"      = [
+    "docs/adapter-protocol.md",
+    "docs/agents-patch.md",
+    "docs/canonical-event-identity.md",
+    "docs/card-kit-v2.2-spec.md",
+    "docs/image-gen-design-spec.md",
+    "docs/troubleshooting.md",
+]

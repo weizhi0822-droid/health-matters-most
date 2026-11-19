@@ -18,6 +18,9 @@ from .codex import CodexAdapter
 from .gemini_cli import GeminiCliAdapter
 from .cursor import CursorAdapter
 from .generic_jsonl import GenericAdapter
+from .antigravity import AntigravityAdapter
+from .opencode import OpenCodeAdapter
+from .cline_roo import ClineAdapter, RooCodeAdapter
 
 # 已知框架的记录目录（相对 home）——新增适配器时往这里加
 CANDIDATES = {
@@ -29,7 +32,8 @@ CANDIDATES = {
     "generic":     None,               # 用户用 --path / HEALTH_CHAT_PATHS 指定
 }
 
-ALL_PLATFORMS = ["openclaw", "claude-code", "codex", "gemini-cli", "cursor", "generic"]
+ALL_PLATFORMS = ["openclaw", "claude-code", "codex", "gemini-cli", "cursor", "generic",
+                 "antigravity", "opencode", "cline", "roo-code"]
 
 
 def _openclaw_adapters_for(home, agent):
@@ -91,6 +95,10 @@ def _other_adapters(home=None, paths=None):
         GeminiCliAdapter(home=home),
         CursorAdapter(home=home),
         GenericAdapter(paths=paths, home=home),
+        AntigravityAdapter(home=home),
+        OpenCodeAdapter(home=home),
+        ClineAdapter(home=home),
+        RooCodeAdapter(home=home),
     ]
 
 
@@ -109,7 +117,8 @@ def _auto_adapters(agent="main", paths=None):
     out, seen = [], set()
 
     try:
-        rep = _probe.scan()
+        rep = {"openclaw": [entry for entry in _probe.inventory()["sources"]
+                            if entry["platform"] == "openclaw" and entry["status"] == "detected"]}
     except Exception:
         rep = {"openclaw": []}
 
@@ -154,13 +163,24 @@ def discover(home=None, paths=None):
     return seen
 
 
-def collect(platforms=None, home=None, agent="main", paths=None):
+def collect(platforms=None, home=None, agent="main", paths=None,
+            start=None, end=None):
     """跨框架收集，返回按时间排序的 [Rec]。platforms=None 表示全部可用平台。
 
     - 每个适配器异常单独记到 ``collect.errors``（P0-8 之前是静默吞掉）；
     - 跨适配器按 ``(ts, role, text[:64])`` 去重，避免 ``--path`` 落在已发现
-      的 openclaw 根下时被 generic + openclaw 各算一遍（P0-8）。
+      的 openclaw 根下时被 generic + openclaw 各算一遍（P0-8）；
+    - ``start`` / ``end``（datetime.date）给定日期区间时，先调适配器的
+      ``set_date_range`` 让它下推（SQLite WHERE / 逐条跳过），并在
+      累加前统一再过滤一次——适配器没实现下推也不会漏数据，只慢不慢准。
     """
+    from time import monotonic
+    from .base import in_range
+    deadline = monotonic() + 30
+    record_limit = 50_000
+    character_limit = 16_000_000
+    characters = 0
+    inspected = 0
     out = []
     errors = []
     # --path 落进已发现 openclaw 根时，跳过 generic，避免两份数据算两遍
@@ -179,20 +199,51 @@ def collect(platforms=None, home=None, agent="main", paths=None):
                         rr = os.path.realpath(root).lower()
                     except Exception:
                         continue
-                    if pr.startswith(rr + os.sep) or pr == rr:
+                    # 只在 --path 精确落在某个 openclaw「sessions 根」内才跳过 generic。
+                    # 旧实现拿 realpath(文件) 对比未解析的 root，junction/符号链接
+                    # （如 C:\recover -> D:\迁移\...）会让父目录前缀误命中，
+                    # 导致 --demo / 任意 workspace 内 --path 被整体丢弃。
+                    if (pr.startswith(rr + os.sep) or pr == rr) and \
+                       os.path.basename(rr.rstrip(os.sep)).lower() == "sessions":
+                        skip_generic = True
+                    elif pr.startswith(rr + os.sep) and "sessions" in pr[len(rr):].lower().split(os.sep):
                         skip_generic = True
         except Exception:
             pass
 
     for a in known_adapters(home, agent, paths=paths):
+        if monotonic() >= deadline:
+            errors.append("扫描总耗时超过 30 秒，已提前中止")
+            break
         if platforms and a.platform not in platforms:
             continue
         if skip_generic and a.platform == "generic":
             continue
         if not a.available():
             continue
+        # 日期下推：先给适配器区间提示（SQLite WHERE / 逐条跳过），
+        # 再累加前统一过滤一次——适配器没实现下推时结果不变，只多扫。
         try:
-            out.extend(a.iter_records())
+            a.set_date_range(start, end)
+        except Exception:
+            pass
+        try:
+            exhausted = False
+            for r in a.iter_records():
+                inspected += 1
+                if monotonic() >= deadline or inspected > record_limit:
+                    exhausted = True
+                    break
+                if not in_range(r.ts, start, end):
+                    continue
+                characters += len(r.text or "")
+                if characters > character_limit:
+                    exhausted = True
+                    break
+                out.append(r)
+            if exhausted:
+                errors.append("扫描已达记录条数或字符数上限，结果被截断")
+                break
         except Exception as e:  # 适配器异常必须可见，不能静默吞
             errors.append("%s: %r" % (getattr(a, "platform", "?"), e))
             continue

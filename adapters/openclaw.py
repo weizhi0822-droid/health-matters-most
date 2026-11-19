@@ -86,7 +86,13 @@ class OpenClawAdapter(Adapter):
         self.agent = agent
         self.dir = os.path.join(self.base, "sessions")
         self._meta = None      # sessionId -> 是否机器触发
-        self.stats = {"live": 0, "trajectory": 0, "zst": 0, "skipped_machine": 0}
+        self._date_range = (None, None)
+        self.stats = {"live": 0, "trajectory": 0, "zst": 0,
+                      "skipped_machine": 0, "date_filtered": 0}
+
+    def set_date_range(self, start, end):
+        """限定只产出落在 [start, end]（GMT+8 闭区间）内的记录。"""
+        self._date_range = (start, end)
 
     @classmethod
     def for_all_layouts(cls, home=None, agent="main"):
@@ -388,6 +394,11 @@ class OpenClawAdapter(Adapter):
                 got = False
                 for rec in it:
                     got = True
+                    # 日期过滤在产出前做：文件后端无法按时间跳过文件，
+                    # 但至少不把区间外的 Rec 交上去攒进结果集。
+                    if not self._in_date_range(rec.ts):
+                        self.stats["date_filtered"] += 1
+                        continue
                     yield rec
                 if got:
                     seen.add(sid)

@@ -1,4 +1,4 @@
-# 阶段 2e 闭环证据 —— HTML 断言收紧 + 全合成凭据矩阵 + cluster scope digest + canonical namespace 注册接口
+﻿# 阶段 2e 闭环证据 —— HTML 断言收紧 + 全合成凭据矩阵 + cluster scope digest + canonical namespace 注册接口
 
 日期：2026-10-22 · 执行模型 devin/swe-2 · 修改前备份在 `.audit-backups/phase2e-20261022/`
 （含 `tests/`、`docs/`、`adapters/discover.py`、`report.py`、`health_matters.py`、`redact.py`、`iocfg.py`）
@@ -33,7 +33,7 @@ Astra 阶段 2d 通过后给出阶段 2e 范围：
 |---|---|---|
 | HTTP Authorization Bearer / Basic | 3 | `Authorization: Bearer abc123xyz789SECRET` |
 | JWT 三段 | 1 | `eyJhbGciOiJIUzI1NiJ9.<payload>.<sig>` |
-| AWS Access Key ID | 2 | `AKIAI…PLE`、`ASIAIOSFODNN7EXAMPLE` |
+| AWS Access Key ID | 2 | `AKIAI...PLE`、`ASIAIOSFODNN7EXAMPLE` |
 | AWS Secret Access Key | 1 | `aws_secret_access_key=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY` |
 | GitHub PAT | 4 | `ghp_...` `gho_...` `ghs_...` `ghr_...` |
 | GitLab PAT | 1 | `glpat-...` |

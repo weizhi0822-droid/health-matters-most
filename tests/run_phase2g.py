@@ -326,7 +326,8 @@ def main():
 
         rc, so, se = run([PY, "report.py", "--home", g_home,
                           "--agent", "*", "--date", "2026-10-21",
-                          "--period", "day"])
+                          "--period", "day",
+                          "--out", os.path.join(tmp, "report-329.html")])
         check("report html rc=0", rc == 0, "rc=%d se=%r" % (rc, se[:300]))
         html_path = so.strip().splitlines()[-1]
         with open(html_path, encoding="utf-8") as fh:

@@ -1,4 +1,4 @@
-# 阶段 2g 闭环证据 —— 凭据样本真实化 / `or True` 断言修复 / namespace 边界
+﻿# 阶段 2g 闭环证据 —— 凭据样本真实化 / `or True` 断言修复 / namespace 边界
 
 日期：2026-10-22 23:29 EDT · 执行模型 devin/swe-2 · 修改前备份在
 `.audit-backups/phase2g-20261022/`
@@ -61,22 +61,22 @@ syntax error，但语义错误；紧跟着的 `"basic_no_field"` key 在 phase2e
 
 | 字段 | 修复前 | 修复后 | 真实规范 |
 |---|---|---|---|
-| `aws_akia` | `AKIAIO...MPLE` | `AKIAI…PLE` | 20 chars, AKIA+16 upper/digit |
+| `aws_akia` | `AKIAIO...MPLE` | `AKIAI...PLE` | 20 chars, AKIA+16 upper/digit |
 | `aws_asia` | `ASIAIO...MPLE` | `ASIAIOSFODNN7EXAMPLE` | 20 chars, ASIA+16 |
-| `gh_ghp` | `ghp_12...GHIJ` | `ghp_a…789` | 40 chars (4+36) |
-| `gh_gho` | `gho_12...GHIJ` | `gho_a…789` | 40 chars |
-| `gh_ghu` | — | `ghu_a…789` | 新增 |
-| `gh_ghs` | `ghs_12...GHIJ` | `ghs_a…789` | 40 chars |
-| `gh_ghr` | `ghr_12...GHIJ` | `ghr_a…789` | 40 chars |
-| `gl_glpat` | `glpat-1234567890abcdefg` (17) | `glpat…hij` (20) | glpat-+20 = 26 |
-| `npm` | `npm_ab...90ab` | `npm_a…789` | npm_+36 = 40 |
+| `gh_ghp` | `ghp_12...GHIJ` | `ghp_a...789` | 40 chars (4+36) |
+| `gh_gho` | `gho_12...GHIJ` | `gho_a...789` | 40 chars |
+| `gh_ghu` | — | `ghu_a...789` | 新增 |
+| `gh_ghs` | `ghs_12...GHIJ` | `ghs_a...789` | 40 chars |
+| `gh_ghr` | `ghr_12...GHIJ` | `ghr_a...789` | 40 chars |
+| `gl_glpat` | `glpat-1234567890abcdefg` (17) | `glpat...hij` (20) | glpat-+20 = 26 |
+| `npm` | `npm_ab...90ab` | `npm_a...789` | npm_+36 = 40 |
 | `pypi` | `pypi-A...<截断>` | `pypi-AgEIcHlwaS5vcmcCJDEyMzQ1Njc4OTAtYWJjZC1lZmdo...` (168) | pypi-+base64-ish |
-| `slack_xoxb` | `xoxb-1...ghij` | `xoxb-…tUv` | xoxb-N-N-tok |
-| `slack_xoxp` | `xoxp-1...ghij` | `xoxp-…tUv` | 同上 |
-| `slack_xoxa` | — | `xoxa-…tUv` | 新增 |
-| `slack_xoxr` | — | `xoxr-…tUv` | 新增 |
-| `slack_xoxs` | — | `xoxs-…tUv` | 新增 |
-| `slack_xapp` | `xapp-1...ghij` | `xapp-…vWx` | xapp-N-N-tok |
+| `slack_xoxb` | `xoxb-1...ghij` | `xoxb-...tUv` | xoxb-N-N-tok |
+| `slack_xoxp` | `xoxp-1...ghij` | `xoxp-...tUv` | 同上 |
+| `slack_xoxa` | — | `xoxa-...tUv` | 新增 |
+| `slack_xoxr` | — | `xoxr-...tUv` | 新增 |
+| `slack_xoxs` | — | `xoxs-...tUv` | 新增 |
+| `slack_xapp` | `xapp-1...ghij` | `xapp-...vWx` | xapp-N-N-tok |
 | `tg_bot` | `123456...6789` | `123456789:AAHabcdefghijklmnopqrstuvwxyz123456` | botid:35 base64url |
 | `auth_bearer` | `abc123...CRET` | `abc123xyz789SECRET` | bearer token |
 | `auth_basic` | `Authorization: Basic ***`（dict 串接错误） | `Authorization: Basic dGVzdDpzZWNyZXQxMjM=` | base64 |

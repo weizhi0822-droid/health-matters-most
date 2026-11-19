@@ -236,7 +236,8 @@ def main():
         # 出口 D：report.py HTML 文件
         rc, so, se = run([PY, "report.py", "--home", leak_home,
                           "--agent", "*", "--date", "2026-10-20",
-                          "--period", "day"])
+                          "--period", "day",
+                          "--out", os.path.join(tmp, "report-239.html")])
         check("report html rc=0", rc == 0, "rc=%d se=%r" % (rc, se[:300]))
         html_path = so.strip().splitlines()[-1]
         with open(html_path, encoding="utf-8") as fh:
@@ -489,7 +490,8 @@ def main():
         # 透出到 HTML（用 ch2，因为只有它走 collect() 才会出 conflict）
         rc, so, se = run([PY, "report.py", "--home", ch2,
                           "--agent", "*", "--date", "2026-10-20",
-                          "--period", "day"])
+                          "--period", "day",
+                          "--out", os.path.join(tmp, "report-492.html")])
         check("report html for cluster rc=0 + path emitted",
               rc == 0 and so.strip().endswith(".html"),
               "rc=%d so=%r se=%r" % (rc, so[:200], se[:200]))

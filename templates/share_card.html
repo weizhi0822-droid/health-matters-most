@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Health Matters Most — 盲盒惊喜分享卡片 v2.4</title>
+  <style>
+    :root {
+      --bg-outer: #e9e3d8;
+      --card-bg: #fbf8f1;
+      --surface: #f2ece0;
+      --border: #ddd2be;
+      --text-primary: #221a13;
+      --text-secondary: #5e4f3f;
+      --text-muted: #8c7b68;
+      --accent: #b45309;
+      --accent-soft: #ffedd5;
+      --night: #dc2626;
+      --day: #0f766e;
+      --healthy: #15803d; --healthy-soft: #dcfce7;
+      --warn: #d97706; --warn-soft: #fef3c7;
+      --alert: #dc2626; --alert-soft: #fee2e2;
+      --track: #e4d9c6;
+      --stamp: #c81e1e;
+      --glow: none;
+      --shadow: 0 28px 70px rgba(38, 26, 14, 0.16);
+      --font-sans: "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+    }
+
+    /* 6 Repo Themes + 4 Gentle Healing Themes */
+    body[data-theme="midnight"] {
+      --bg-outer:#080c12; --card-bg:#101723; --surface:#172132; --border:#26354d;
+      --text-primary:#f1f5f9; --text-secondary:#94a3b8; --text-muted:#64748b;
+      --accent:#2dd4bf; --accent-soft:rgba(45,212,191,0.14); --night:#fb7185; --day:#38bdf8;
+      --healthy:#34d399; --healthy-soft:rgba(52,211,153,0.16); --warn:#fbbf24; --warn-soft:rgba(251,191,36,0.16);
+      --alert:#fb7185; --alert-soft:rgba(251,113,133,0.18); --track:#24334a; --stamp:#fb7185;
+      --glow: radial-gradient(circle at 82% 14%, rgba(56,189,248,0.18), transparent 45%), radial-gradient(circle at 18% 82%, rgba(168,85,247,0.16), transparent 45%);
+      --shadow: 0 32px 80px rgba(0,0,0,0.55);
+    }
+    body[data-theme="morandi"] {
+      --bg-outer:#e4e0da; --card-bg:#f6f4ef; --surface:#ebe7e0; --border:#d5cfc5;
+      --text-primary:#2d2b28; --text-secondary:#625d57; --text-muted:#8c867e;
+      --accent:#5f7182; --accent-soft:#e2e8ee; --night:#b36a5e; --day:#6b8478;
+      --healthy:#567568; --healthy-soft:#dce8e2; --warn:#a67c52; --warn-soft:#efe4d6;
+      --alert:#a85656; --alert-soft:#f3dddd; --track:#dbd5cb; --stamp:#a85656;
+    }
+    body[data-theme="cyber"] {
+      --bg-outer:#06040f; --card-bg:#0f0b1f; --surface:#181233; --border:#332766;
+      --text-primary:#f5f3ff; --text-secondary:#a5b4fc; --text-muted:#7075b0;
+      --accent:#22d3ee; --accent-soft:rgba(34,211,238,0.14); --night:#f43f5e; --day:#a78bfa;
+      --healthy:#34d399; --healthy-soft:rgba(52,211,153,0.16); --warn:#facc15; --warn-soft:rgba(250,204,21,0.16);
+      --alert:#f43f5e; --alert-soft:rgba(244,63,94,0.2); --track:#292052; --stamp:#ec4899;
+      --glow: radial-gradient(circle at 80% 10%, rgba(34,211,238,0.2), transparent 45%), radial-gradient(circle at 15% 88%, rgba(236,72,153,0.2), transparent 45%);
+      --shadow: 0 32px 84px rgba(0,0,0,0.65);
+    }
+    body[data-theme="forest"] {
+      --bg-outer:#e1eae4; --card-bg:#f7faf8; --surface:#eaf2ed; --border:#cde0d4;
+      --text-primary:#13261b; --text-secondary:#415f4e; --text-muted:#6e8a7a;
+      --accent:#15803d; --accent-soft:#dcfce7; --night:#d97706; --day:#15803d;
+      --healthy:#15803d; --healthy-soft:#dcfce7; --warn:#ca8a04; --warn-soft:#fef9c3;
+      --alert:#dc2626; --alert-soft:#fee2e2; --track:#d6e6dc; --stamp:#b91c1c;
+    }
+    body[data-theme="sunset"] {
+      --bg-outer:#f2e2da; --card-bg:#fffaf7; --surface:#fceee6; --border:#efd5c6;
+      --text-primary:#2b1710; --text-secondary:#6e4437; --text-muted:#9e7365;
+      --accent:#ea580c; --accent-soft:#ffedd5; --night:#be123c; --day:#ea580c;
+      --healthy:#0f766e; --healthy-soft:#ccfbf1; --warn:#d97706; --warn-soft:#fef3c7;
+      --alert:#be123c; --alert-soft:#ffe4e6; --track:#f1dcd0; --stamp:#be123c;
+    }
+    body[data-theme="lavender"] {
+      --bg-outer:#ebe7f4; --card-bg:#faf8ff; --surface:#f1ecfa; --border:#dfd5f0;
+      --text-primary:#251c38; --text-secondary:#5c4d7a; --text-muted:#8a7ca8;
+      --accent:#7c3aed; --accent-soft:#ede9fe; --night:#db2777; --day:#6366f1;
+      --healthy:#059669; --healthy-soft:#d1fae5; --warn:#d97706; --warn-soft:#fef3c7;
+      --alert:#e11d48; --alert-soft:#ffe4e6; --track:#e4dcf2; --stamp:#be185d;
+      --glow: radial-gradient(circle at 86% 12%, rgba(167,139,250,0.18), transparent 45%);
+    }
+    body[data-theme="matcha"] {
+      --bg-outer:#e6ecdf; --card-bg:#f9fbf5; --surface:#eef4e6; --border:#d7e3c9;
+      --text-primary:#1f2a17; --text-secondary:#4f6142; --text-muted:#7d8f70;
+      --accent:#4d7c0f; --accent-soft:#ecfccb; --night:#c2410c; --day:#65a30d;
+      --healthy:#15803d; --healthy-soft:#dcfce7; --warn:#ca8a04; --warn-soft:#fef9c3;
+      --alert:#dc2626; --alert-soft:#fee2e2; --track:#dde7d0; --stamp:#b45309;
+    }
+    body[data-theme="peach"] {
+      --bg-outer:#f6e8e2; --card-bg:#fffaf8; --surface:#fdf0ea; --border:#f2d8cc;
+      --text-primary:#331e18; --text-secondary:#755046; --text-muted:#a37d72;
+      --accent:#e16b4f; --accent-soft:#ffe4dc; --night:#be123c; --day:#d97706;
+      --healthy:#0f766e; --healthy-soft:#ccfbf1; --warn:#d97706; --warn-soft:#fef3c7;
+      --alert:#be123c; --alert-soft:#ffe4e6; --track:#f2ded5; --stamp:#be123c;
+      --glow: radial-gradient(circle at 14% 12%, rgba(251,146,60,0.14), transparent 45%);
+    }
+    body[data-theme="starlight"] {
+      --bg-outer:#0c111d; --card-bg:#141b2d; --surface:#1c253d; --border:#2b3859;
+      --text-primary:#eef2ff; --text-secondary:#a5b4fc; --text-muted:#6d7da6;
+      --accent:#f59e0b; --accent-soft:rgba(245,158,11,0.16); --night:#f472b6; --day:#60a5fa;
+      --healthy:#34d399; --healthy-soft:rgba(52,211,153,0.16); --warn:#fbbf24; --warn-soft:rgba(251,191,36,0.16);
+      --alert:#fb7185; --alert-soft:rgba(251,113,133,0.18); --track:#273352; --stamp:#f472b6;
+      --glow: radial-gradient(circle at 84% 10%, rgba(245,158,11,0.16), transparent 42%), radial-gradient(circle at 12% 88%, rgba(96,165,250,0.14), transparent 45%);
+      --shadow: 0 32px 80px rgba(0,0,0,0.55);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg-outer); color: var(--text-primary); font-family: var(--font-sans);
+      min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+      padding: 14px 14px 28px; -webkit-font-smoothing: antialiased; transition: background 0.25s ease;
+    }
+
+    .controls {
+      width: 100%; max-width: 820px; background: var(--card-bg); border: 1px solid var(--border);
+      border-radius: 18px; padding: 12px 16px; margin-bottom: 14px;
+      display: flex; flex-direction: column; gap: 9px; box-shadow: 0 8px 24px rgba(0,0,0,0.06);
+    }
+    .ctrl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+    .ctrl-label { font-weight: 800; color: var(--text-primary); margin-right: 2px; }
+    .ctrl-btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--text-primary);
+      padding: 5px 10px; border-radius: 999px; cursor: pointer; font-size: 12px; font-weight: 600; transition: all 0.15s ease;
+    }
+    .ctrl-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .ctrl-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .ctrl-btn.surprise {
+      background: linear-gradient(135deg, var(--accent), var(--night));
+      color: #fff; border: none; padding: 6px 14px; font-weight: 800;
+    }
+    .ctrl-spacer { flex: 1; }
+
+    .stage-wrap { width: 100%; display: flex; justify-content: center; overflow: hidden; }
+    .stage-box { position: relative; transform-origin: top center; }
+    body.capture-mode { padding: 0; background: var(--card-bg); }
+    body.capture-mode .controls { display: none; }
+    body.capture-mode .stage-box { transform: none !important; width: 1080px !important; height: 1440px !important; }
+    body.capture-mode .poster { border-radius: 0; box-shadow: none; }
+
+    /* 1080 x 1440 Poster */
+    .poster {
+      width: 1080px; height: 1440px; background-color: var(--card-bg); background-image: var(--glow);
+      border-radius: 36px; box-shadow: var(--shadow); padding: 52px 60px 44px;
+      display: flex; flex-direction: column; justify-content: space-between;
+      position: relative; overflow: hidden; border: 1.5px solid var(--border);
+      transition: background-color 0.25s ease;
+    }
+    .poster::before {
+      content: ""; position: absolute; top: 0; left: 0; right: 0; height: 11px;
+      background: linear-gradient(90deg, var(--accent), var(--night));
+    }
+    .poster > * { position: relative; z-index: 2; }
+
+    /* === STYLE B: Vintage Checkup Grid + Red Stamp === */
+    .poster[data-style="B"] {
+      background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px);
+      background-size: 36px 36px;
+    }
+    .poster[data-style="B"]::after {
+      content: ""; position: absolute; inset: 0; background: var(--card-bg); opacity: 0.85; z-index: 1; pointer-events: none;
+    }
+
+    /* === STYLE D: Washi Tape Journal === */
+    .washi-tape {
+      display: none; position: absolute; top: 18px; left: 50%; transform: translateX(-50%) rotate(-1.5deg);
+      width: 220px; height: 32px; background: var(--accent-soft); border: 1.5px dashed var(--accent);
+      opacity: 0.85; z-index: 6; pointer-events: none;
+    }
+    .poster[data-style="D"] .washi-tape { display: block; }
+    .poster[data-style="D"] .hero, .poster[data-style="D"] .vital-card { border-style: dashed; border-width: 2px; }
+
+    /* === STYLE E: Bold Constructivist === */
+    .poster[data-style="E"] .hero { background: var(--text-primary); color: var(--card-bg); border-color: var(--text-primary); }
+    .poster[data-style="E"] .hero-label, .poster[data-style="E"] .hero-fun, .poster[data-style="E"] .mini-stat-lbl { color: var(--card-bg); opacity: 0.8; }
+    .poster[data-style="E"] .hero-number, .poster[data-style="E"] .mini-stat-val { color: var(--card-bg); }
+    .poster[data-style="E"] .hero-unit { color: var(--warn); }
+
+    /* === STYLE F: Convenience Store Thermal Receipt === */
+    .poster[data-style="F"] {
+      font-family: var(--font-mono);
+      border-radius: 12px;
+      border-top: 8px dashed var(--border);
+      border-bottom: 8px dashed var(--border);
+    }
+    .poster[data-style="F"]::before { display: none; }
+    .poster[data-style="F"] .hero, .poster[data-style="F"] .vital-card, .poster[data-style="F"] .leverage-card, .poster[data-style="F"] .rhythm-box {
+      border-radius: 6px; border-style: dashed; background: transparent;
+    }
+
+    /* === STYLE G: Midnight Vinyl Disc === */
+    .vinyl-disc {
+      display: none; position: absolute; top: -64px; right: -64px; width: 280px; height: 280px;
+      border-radius: 50%; background: repeating-radial-gradient(circle at center, #141824 0px, #141824 6px, #242c42 7px, #141824 9px);
+      border: 6px solid var(--border); z-index: 1; opacity: 0.55; pointer-events: none;
+    }
+    .vinyl-disc::after {
+      content: ""; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+      width: 82px; height: 82px; border-radius: 50%; background: var(--accent); border: 14px solid var(--card-bg);
+    }
+    .poster[data-style="G"] .vinyl-disc { display: block; }
+
+    /* === STYLE H: Botanical Soft Calm === */
+    .poster[data-style="H"] .hero, .poster[data-style="H"] .vital-card, .poster[data-style="H"] .leverage-card, .poster[data-style="H"] .rhythm-box {
+      border-radius: 32px; border-color: transparent;
+    }
+
+    /* Doctor Stamp */
+    .doctor-stamp {
+      display: none; position: absolute; top: 50px; right: 54px; width: 146px; height: 146px;
+      border: 5px solid var(--stamp); border-radius: 50%; color: var(--stamp);
+      transform: rotate(-14deg); align-items: center; justify-content: center; flex-direction: column;
+      text-align: center; opacity: 0.88; z-index: 6;
+      box-shadow: inset 0 0 0 3px var(--card-bg), inset 0 0 0 5px var(--stamp); pointer-events: none;
+    }
+    .poster[data-style="B"] .doctor-stamp { display: flex; }
+    .poster[data-style="B"] .status-badge { opacity: 0; }
+    .stamp-top { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; }
+    .stamp-main { font-size: 25px; font-weight: 900; margin: 4px 0; border-top: 2px solid var(--stamp); border-bottom: 2px solid var(--stamp); padding: 2px 8px; }
+    .stamp-sub { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+
+    /* Surprise Edition Tag */
+    .top-badges {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+    }
+    .edition-banner {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 800;
+      background: var(--accent-soft); color: var(--accent); padding: 6px 14px; border-radius: 999px;
+    }
+    .fortune-top {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 15px; font-weight: 800;
+      background: var(--surface); color: var(--text-primary); border: 1.5px dashed var(--accent);
+      padding: 5px 14px; border-radius: 999px;
+    }
+
+    .header { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 18px; border-bottom: 2px solid var(--border); }
+    .brand-title { font-size: 40px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.12; }
+    .brand-sub { margin-top: 6px; font-size: 18px; color: var(--text-secondary); }
+    .status-badge { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+    .pill { padding: 9px 20px; border-radius: 999px; font-size: 19px; font-weight: 800; }
+    .pill.healthy { background: var(--healthy-soft); color: var(--healthy); }
+    .pill.caution { background: var(--warn-soft); color: var(--warn); }
+    .pill.alert   { background: var(--alert-soft); color: var(--alert); }
+
+    .battery-wrap { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 15px; color: var(--text-secondary); font-weight: 700; }
+    .battery { width: 68px; height: 24px; border: 2.5px solid var(--text-secondary); border-radius: 6px; padding: 3px; position: relative; display: flex; }
+    .battery::after { content: ""; position: absolute; right: -7px; top: 5px; width: 4px; height: 10px; background: var(--text-secondary); border-radius: 0 2px 2px 0; }
+    .bat-fill { height: 100%; border-radius: 2px; background: var(--warn); }
+
+    .hero { background: var(--surface); border: 1.5px solid var(--border); border-radius: 26px; padding: 28px 34px; display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; }
+    .hero-label { font-size: 18px; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; }
+    .hero-number { font-family: var(--font-mono); font-size: 80px; font-weight: 900; line-height: 1; letter-spacing: -0.03em; }
+    .hero-unit { font-size: 22px; font-weight: 800; color: var(--accent); margin-left: 8px; }
+    .hero-fun { margin-top: 12px; font-size: 17px; color: var(--text-secondary); font-weight: 500; }
+    .hero-right { text-align: right; display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+    .mini-stat-val { font-family: var(--font-mono); font-size: 28px; font-weight: 800; }
+    .mini-stat-lbl { font-size: 14px; color: var(--text-muted); }
+
+    .leverage-card { background: var(--surface); border: 1.5px solid var(--border); border-radius: 20px; padding: 16px 24px; display: flex; flex-direction: column; gap: 8px; }
+    .lev-head { display: flex; justify-content: space-between; align-items: center; font-size: 16px; font-weight: 700; }
+    .lev-tag { font-family: var(--font-mono); font-size: 14px; padding: 4px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+    .lev-bar { height: 13px; border-radius: 999px; overflow: hidden; display: flex; background: var(--track); }
+    .lev-human { background: var(--night); height: 100%; }
+    .lev-ai { background: var(--day); height: 100%; }
+    .lev-legend { display: flex; justify-content: space-between; font-size: 14px; color: var(--text-secondary); font-family: var(--font-mono); }
+
+    .vitals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .vital-card { background: var(--surface); border: 1.5px solid var(--border); border-radius: 20px; padding: 18px 22px; }
+    .vital-label { font-size: 15px; color: var(--text-muted); font-weight: 700; margin-bottom: 6px; }
+    .vital-value { font-family: var(--font-mono); font-size: 32px; font-weight: 900; }
+    .vital-value.danger { color: var(--night); }
+    .vital-sub { margin-top: 4px; font-size: 14px; color: var(--text-secondary); }
+
+    .section-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; }
+    .section-title { font-size: 19px; font-weight: 800; }
+    .section-note { font-size: 14px; color: var(--text-muted); }
+    .agent-list { display: flex; flex-direction: column; gap: 11px; }
+    .agent-empty { font-size: 15px; color: var(--text-secondary); padding: 14px; text-align: center; border: 1.5px dashed var(--border); border-radius: 12px; }
+    .agent-row { display: grid; grid-template-columns: 210px 1fr 185px; align-items: center; gap: 16px; }
+    .agent-name { font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bar-track { height: 14px; background: var(--track); border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+    .agent-row:nth-child(2) .bar-fill { opacity: 0.82; }
+    .agent-row:nth-child(3) .bar-fill { opacity: 0.66; }
+    .agent-row:nth-child(4) .bar-fill { opacity: 0.50; }
+    .agent-row:nth-child(5) .bar-fill { opacity: 0.36; }
+    .agent-meta { text-align: right; font-family: var(--font-mono); font-size: 16px; font-weight: 700; color: var(--text-secondary); }
+
+    .rhythm-box { background: var(--surface); border: 1.5px solid var(--border); border-radius: 20px; padding: 16px 22px 12px; }
+    .rhythm-bars { display: grid; grid-template-columns: repeat(24, 1fr); gap: 7px; align-items: end; height: 78px; margin-top: 6px; }
+    .r-col { display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 4px; }
+    .r-bar { width: 100%; border-radius: 5px 5px 2px 2px; background: var(--day); min-height: 5px; }
+    .r-bar.night { background: var(--night); }
+    .r-lbl { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+
+    .rx-wrap { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: stretch; }
+    .prescription {
+      border-left: 6px solid var(--accent); background: var(--surface); border-radius: 0 18px 18px 0;
+      padding: 16px 22px; display: flex; flex-direction: column; justify-content: center; gap: 8px;
+    }
+    .rx-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .rx-label { font-family: var(--font-mono); font-size: 13px; font-weight: 800; letter-spacing: 0.12em; color: var(--accent); }
+    .chip { font-size: 13px; font-weight: 700; background: var(--accent-soft); color: var(--accent); padding: 3px 10px; border-radius: 999px; }
+    .rx-text { font-size: 18px; line-height: 1.45; font-weight: 600; }
+
+    .barcode-box {
+      background: var(--surface); border: 1.5px solid var(--border); border-radius: 18px;
+      padding: 12px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 166px;
+    }
+    .barcode-id { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); letter-spacing: 0.08em; }
+
+    /* 本周常用语 chips：来自 keywords.py 预设白名单，不含原文 */
+    .weekly-terms { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 18px; font-weight: 700; }
+    .weekly-terms .chip { font-size: 16px; }
+    .weekly-terms .section-note { margin-left: auto; font-weight: 500; }
+    .weekly-terms-empty { font-size: 15px; color: var(--text-muted); font-weight: 500; }
+
+    /* 周期/范围/缺失来源 说明行（统计口径披露） */
+    .scope-line { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; font-size: 14px; color: var(--text-muted); }
+    .scope-line .scope-src { font-weight: 700; color: var(--text-secondary); }
+    .scope-line .scope-missing { color: var(--warn); }
+
+    /* 项目署名：独立于数据来源标注，常驻 */
+    .project-credit { width: 100%; color: var(--text-secondary); font-family: var(--font-sans); font-size: 14px; }
+    .project-credit a { color: var(--accent); text-decoration: none; font-family: var(--font-mono); }
+
+    .footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; row-gap: 8px; padding-top: 12px; border-top: 1.5px solid var(--border); font-size: 14px; color: var(--text-muted); font-family: var(--font-mono); }
+
+    /* 可选 AI 装饰图（textless，本地仅作页眉背景，不替代任何数据）*/
+    .header { position: relative; }
+    .header > div { position: relative; z-index: 1; }
+    .header .ink-art { position: absolute; inset: 0 0 2px 42%; pointer-events: none; z-index: 0;
+      background: linear-gradient(90deg, var(--card-bg) 1%, transparent 62%) , var(--ink-url) right 50% / auto 100% no-repeat;
+      opacity: .30; }
+  </style>
+</head>
+<body data-theme="warm">
+  <div class="controls">
+    <div class="ctrl-row">
+      <button class="ctrl-btn surprise" onclick="rollSurprise()">🎲 拆一个盲盒惊喜</button>
+      <button class="ctrl-btn" onclick="applyMoodPreset('late_night')">🌙 模拟熬夜爆肝</button>
+      <button class="ctrl-btn" onclick="applyMoodPreset('heavy')">☕ 模拟高强度透支</button>
+      <button class="ctrl-btn" onclick="applyMoodPreset('healthy')">🌿 模拟养生克制</button>
+      <span class="ctrl-spacer"></span>
+      <button class="ctrl-btn" onclick="toggleAnonymize()" id="btn-anon">隐私脱敏：关</button>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">8 套版式：</span>
+      <button class="ctrl-btn" onclick="setStyle('A')" id="st-A">A 极简</button>
+      <button class="ctrl-btn" onclick="setStyle('B')" id="st-B">B 体检红章</button>
+      <button class="ctrl-btn" onclick="setStyle('C')" id="st-C">C 深夜电台</button>
+      <button class="ctrl-btn" onclick="setStyle('D')" id="st-D">D 胶带手账</button>
+      <button class="ctrl-btn" onclick="setStyle('E')" id="st-E" hidden>E 构成海报</button>
+      <button class="ctrl-btn" onclick="setStyle('F')" id="st-F">F 便利店小票</button>
+      <button class="ctrl-btn" onclick="setStyle('G')" id="st-G">G 黑胶夜场</button>
+      <button class="ctrl-btn" onclick="setStyle('H')" id="st-H">H 温室护眼</button>
+    </div>
+    <div class="ctrl-row">
+      <span class="ctrl-label">10 套治愈配色：</span>
+      <button class="ctrl-btn" onclick="setTheme('warm')" id="th-warm">warm</button>
+      <button class="ctrl-btn" onclick="setTheme('morandi')" id="th-morandi">morandi</button>
+      <button class="ctrl-btn" onclick="setTheme('forest')" id="th-forest">forest</button>
+      <button class="ctrl-btn" onclick="setTheme('matcha')" id="th-matcha">matcha</button>
+      <button class="ctrl-btn" onclick="setTheme('sunset')" id="th-sunset">sunset</button>
+      <button class="ctrl-btn" onclick="setTheme('peach')" id="th-peach">peach</button>
+      <button class="ctrl-btn" onclick="setTheme('lavender')" id="th-lavender">lavender</button>
+    </div>
+  </div>
+
+  <div class="stage-wrap" id="stage-wrap">
+    <div class="stage-box" id="stage-box">
+      <main class="poster" id="poster" data-style="A">
+        <div class="washi-tape"></div>
+        <div class="vinyl-disc"></div>
+        <div class="doctor-stamp">
+          <div class="stamp-top">HEALTH AUDIT</div>
+          <div class="stamp-main" id="stamp-level">轻度透支</div>
+          <div class="stamp-sub" id="stamp-date">2026-W47</div>
+        </div>
+
+        <header class="header">
+          <div class="ink-art" id="ink-art" hidden></div>
+          <div>
+            <div class="top-badges">
+              <div class="edition-banner" id="edition-banner">☕ 辛苦了 · 特调安神限定版</div>
+              <div class="fortune-top" id="fortune-chip">✨ 今日宜：合盖喝杯温水</div>
+            </div>
+            <h1 class="brand-title">我的 AI 使用周报</h1>
+            <div class="brand-sub" id="period-line">统计周期：2026-W47 · 已识别 5 个本地 AI Agent</div>
+            <div class="scope-line" id="scope-line"></div>
+          </div>
+          <div class="status-badge">
+            <div class="pill caution" id="health-pill">轻度透支</div>
+            <div class="battery-wrap">
+              <span>人类电量</span>
+              <div class="battery"><div class="bat-fill" id="bat-fill" style="width:65%"></div></div>
+              <span id="bat-pct">65%</span>
+            </div>
+          </div>
+        </header>
+
+        <section class="hero">
+          <div>
+            <div class="hero-label">本周期累计消耗「人类 Token」</div>
+            <div>
+              <span class="hero-number" id="hero-tokens">186,420</span>
+              <span class="hero-unit">TOKENS</span>
+            </div>
+            <div class="hero-fun" id="hero-fun">你为 AI 思考了 485 分钟 · 相当于手写 2.3 本中篇小说</div>
+          </div>
+          <div class="hero-right">
+            <div>
+              <div class="mini-stat-val" id="hero-hours">46.5h</div>
+              <div class="mini-stat-lbl">人类陪伴时长</div>
+            </div>
+            <div>
+              <div class="mini-stat-val" id="hero-msgs">1,428 条</div>
+              <div class="mini-stat-lbl">亲手敲下指令</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="leverage-card">
+          <div class="lev-head">
+            <span>人机能量天平：你烧的脑 vs AI 替你跑的活</span>
+            <span class="lev-tag" id="lev-ratio">人机杠杆率 1.88x</span>
+          </div>
+          <div class="lev-bar">
+            <div class="lev-human" id="lev-human" style="width:35%"></div>
+            <div class="lev-ai" id="lev-ai" style="width:65%"></div>
+          </div>
+          <div class="lev-legend">
+            <span id="lev-human-txt">人类思考 485 min (35%)</span>
+            <span id="lev-ai-txt">AI 执行 910 min (65%)</span>
+          </div>
+        </section>
+
+        <section class="vitals">
+          <div class="vital-card">
+            <div class="vital-label">深夜作战占比 (23:00–05:00)</div>
+            <div class="vital-value danger" id="vital-night">24.0%</div>
+            <div class="vital-sub" id="vital-night-sub">342 条深夜指令</div>
+          </div>
+          <div class="vital-card">
+            <div class="vital-label">最高频喂 Prompt 时段</div>
+            <div class="vital-value" id="vital-peak">22:00–23:00</div>
+            <div class="vital-sub">全天注意力最集中窗口</div>
+          </div>
+          <div class="vital-card">
+            <div class="vital-label">最长连续连坐时长</div>
+            <div class="vital-value" id="vital-streak">145 min</div>
+            <div class="vital-sub">单次高强度对话不断档</div>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <div class="section-title">多 Agent 人类 Token 消耗排行</div>
+            <div class="section-note">到底是谁最消耗你的注意力（Top 5）</div>
+          </div>
+          <div class="agent-list" id="agent-list"></div>
+        </section>
+
+        <section class="rhythm-box">
+          <div class="section-head" style="margin-bottom: 2px;">
+            <div class="section-title" style="font-size: 18px;">24 小时交互节律分布</div>
+            <div class="section-note">警示色 = 23:00–05:00 熬夜预警区</div>
+          </div>
+          <div class="rhythm-bars" id="rhythm-bars"></div>
+        </section>
+
+        <section class="weekly-terms" id="weekly-terms" hidden></section>
+
+        <section class="rx-wrap">
+          <div class="prescription">
+            <div class="rx-top">
+              <span class="rx-label">RX · 今日小惊喜处方</span>
+              <span class="chip" id="catchphrase-chip">口头禅：「先跑通再说」</span>
+            </div>
+            <div class="rx-text" id="rx-text">AI 算力可以无限续杯，但你不可再生。今晚 23:00 前把最后一个 PR 交给明天的自己。</div>
+          </div>
+          <div class="barcode-box">
+            <svg width="136" height="50" viewBox="0 0 136 50" aria-label="Audit Barcode">
+              <g fill="currentColor">
+                <rect x="2" y="2" width="4" height="46"/><rect x="9" y="2" width="2" height="46"/>
+                <rect x="14" y="2" width="6" height="46"/><rect x="24" y="2" width="2" height="46"/>
+                <rect x="29" y="2" width="4" height="46"/><rect x="37" y="2" width="3" height="46"/>
+                <rect x="44" y="2" width="6" height="46"/><rect x="54" y="2" width="2" height="46"/>
+                <rect x="59" y="2" width="5" height="46"/><rect x="68" y="2" width="2" height="46"/>
+                <rect x="74" y="2" width="4" height="46"/><rect x="82" y="2" width="6" height="46"/>
+                <rect x="92" y="2" width="2" height="46"/><rect x="98" y="2" width="4" height="46"/>
+                <rect x="106" y="2" width="2" height="46"/><rect x="112" y="2" width="6" height="46"/>
+                <rect x="122" y="2" width="3" height="46"/><rect x="129" y="2" width="5" height="46"/>
+              </g>
+            </svg>
+            <div class="barcode-id" id="barcode-id">RX-2026-W47</div>
+          </div>
+        </section>
+
+        <footer class="footer">
+          <span id="footer-src">github.com/weizhi0822-droid/health-matters-most</span>
+          <span id="gen-time">GENERATED 2026-11-19 00:57</span>
+          <div class="project-credit"><strong>Health Matters Most</strong> · <a href="https://github.com/weizhi0822-droid/health-matters-most">github.com/weizhi0822-droid/health-matters-most</a></div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    let REPORT_DATA = /*__REPORT_DATA__*/ {
+      "generated_at": "2026-11-19 00:57",
+      "period_label": "2026-W47",
+      "summary": {
+        "human_tokens": 186420,
+        "human_messages": 1428,
+        "active_hours": 46.5,
+        "human_think_min": 485,
+        "ai_process_min": 910,
+        "late_night_messages": 342,
+        "late_night_ratio": 24.0,
+        "peak_hour": "22:00–23:00",
+        "longest_streak_minutes": 145,
+        "active_agents_count": 5
+      },
+      "health": {
+        "score": 65,
+        "level": "轻度透支",
+        "badge_tone": "caution",
+        "catchphrase": "先跑通再说",
+        "advice": "你已经很努力了，别再微调那 2px 了。AI 算力可以无限续杯，今晚把收尾留给明天的自己。",
+        "fun_fact": "你为 AI 思考了 485 分钟 · 相当于手写 2.3 本中篇小说 · 浪费比例 16.4%"
+      },
+      "hourly_distribution": [48, 36, 18, 8, 4, 2, 5, 12, 34, 62, 85, 92, 58, 70, 96, 108, 114, 98, 65, 72, 102, 126, 140, 94],
+      "agents": [
+        { "name": "Claude Code", "human_tokens": 72400, "share_pct": 38.8 },
+        { "name": "Google Antigravity", "human_tokens": 46800, "share_pct": 25.1 },
+        { "name": "OpenClaw", "human_tokens": 34200, "share_pct": 18.3 },
+        { "name": "Cursor", "human_tokens": 21620, "share_pct": 11.6 },
+        { "name": "OpenCode", "human_tokens": 11400, "share_pct": 6.1 }
+      ],
+      "terms": [
+        { "word": "继续", "count": 6 },
+        { "word": "帮我", "count": 4 },
+        { "word": "辛苦了", "count": 4 }
+      ],
+      "meta": { "platforms": ["Claude Code", "Google Antigravity", "OpenClaw", "Cursor", "OpenCode"], "missing_sources": [], "scope": "2026-W47" }
+    };
+
+    const OPTIONS = /*__RENDER_OPTIONS__*/ {
+      "theme": "auto",
+      "style": "auto",
+      "anonymize": false,
+      "capture_mode": false,
+      "ink_art": null
+    };
+
+    const FORTUNES = [
+      "✨ 今日宜：合盖喝杯温水",
+      "🫧 准许合法摸鱼 30 分钟",
+      "🌙 别再微调了，已经够好了",
+      "🌿 起来眺望窗外 20 秒",
+      "🍵 你比你的 Agent 更值得被照顾",
+      "🎵 放一首慢歌，给大脑退烧"
+    ];
+
+    const ALL_THEMES = ["warm","morandi","forest","matcha","sunset","peach","lavender"];
+    const ALL_STYLES = ["A","B","C","D","E","F","G","H"];
+    const STATE = { theme: "warm", style: "A", anonymize: false, fortune: FORTUNES[0] };
+
+    function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+    // —— 可复现选择：固定种子/数据哈希驱动的 PRNG ——
+    // 「auto/random」不再不可复现：seed 明确给出时用它；未给时用
+    // REPORT_DATA 关键字段的哈希当种子，同一份数据永远选到同一张卡。
+    function _seedFromData(data) {
+      const s = data && data.summary ? data.summary : {};
+      const h = data && data.health ? data.health : {};
+      const str = [s.human_tokens, s.late_night_ratio, s.longest_streak_minutes,
+                   h.score, (data.meta || {}).period || ""].join("|");
+      let x = 2166136261;
+      for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619) >>> 0; }
+      return x >>> 0;
+    }
+    function _mulberry32(a) {
+      return function () {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    function pickSeeded(arr, rand) { return arr[Math.floor(rand() * arr.length)]; }
+    function pickFortune(idx) {
+      if (idx === null || idx === undefined) return null;
+      const i = Number(idx);
+      if (!isFinite(i) || i < 0 || i >= FORTUNES.length) return null;
+      return FORTUNES[i];
+    }
+
+    /**
+     * Mood-Adaptive Engine: automatically chooses a gentle, non-glaring palette & style
+     * based on the user's real fatigue/usage metrics so tired builders get a thoughtful surprise.
+     */
+    function autoSelectByMood(data) {
+      const s = data.summary || {};
+      const h = data.health || {};
+      const night = Number(s.late_night_ratio || 0);
+      const score = Number(h.score || 70);
+      const tokens = Number(s.human_tokens || 0);
+
+      if (night >= 25 || score < 55) {
+        return {
+          banner: "🌙 深夜守夜人 · 柔和配色限定款",
+          themes: ["lavender", "morandi", "matcha"],
+          styles: ["A", "F", "H"]
+        };
+      }
+      if (score >= 82 && tokens < 80000) {
+        return {
+          banner: "🌿 养生大师 · 清新森系限定款",
+          themes: ["matcha", "forest", "warm"],
+          styles: ["H", "D", "A"]
+        };
+      }
+      return {
+        banner: "☕ 辛苦了 · 特调安神暖色限定款",
+        themes: ["peach", "warm", "morandi", "sunset", "lavender"],
+        styles: ["B", "D", "F", "A", "H"]
+      };
+    }
+
+    function setTheme(t) {
+      if (!ALL_THEMES.includes(t)) t = "warm";
+      STATE.theme = t;
+      document.body.setAttribute("data-theme", t);
+      ALL_THEMES.forEach(k => {
+        const b = document.getElementById("th-" + k);
+        if (b) b.classList.toggle("active", k === t);
+      });
+    }
+
+    function setStyle(s) {
+      if (s === "E") s = "A";
+      STATE.style = s;
+      document.getElementById("poster").setAttribute("data-style", s);
+      ALL_STYLES.forEach(k => {
+        const b = document.getElementById("st-" + k);
+        if (b) b.classList.toggle("active", k === s);
+      });
+    }
+
+    function rollSurprise() {
+      const mood = autoSelectByMood(REPORT_DATA);
+      setTheme(pick(ALL_THEMES));
+      setStyle(pick(ALL_STYLES));
+      STATE.fortune = pick(FORTUNES);
+      document.getElementById("edition-banner").textContent = "🎁 随机盲盒限定款 · " + mood.banner.split("·")[0].trim();
+      document.getElementById("fortune-chip").textContent = STATE.fortune;
+    }
+
+    function applyMoodPreset(kind) {
+      if (OPTIONS.real_data) return;
+      if (kind === "late_night") {
+        REPORT_DATA.summary.human_tokens = 248900;
+        REPORT_DATA.summary.late_night_ratio = 38.5;
+        REPORT_DATA.summary.late_night_messages = 512;
+        REPORT_DATA.summary.longest_streak_minutes = 188;
+        REPORT_DATA.health = {
+          score: 42, level: "急需补觉", badge_tone: "alert", catchphrase: "最后改这一版",
+          advice: "凌晨的 Bug 永远修不完，但明早的太阳会照常升起。现在就合上电脑去睡觉吧。",
+          fun_fact: "你为 AI 思考了 620 分钟 · 相当于手写 3.1 本中篇小说"
+        };
+      } else if (kind === "healthy") {
+        REPORT_DATA.summary.human_tokens = 38200;
+        REPORT_DATA.summary.late_night_ratio = 3.2;
+        REPORT_DATA.summary.late_night_messages = 11;
+        REPORT_DATA.summary.longest_streak_minutes = 42;
+        REPORT_DATA.health = {
+          score: 92, level: "作息健康", badge_tone: "healthy", catchphrase: "先写个测试",
+          advice: "张弛有度的高手！你让 AI 替你干活，而不是替 AI 加班，继续保持这份松弛感。",
+          fun_fact: "你为 AI 思考了 140 分钟 · 相当于写满 76 页 A4 思考笔记"
+        };
+      } else {
+        REPORT_DATA.summary.human_tokens = 186420;
+        REPORT_DATA.summary.late_night_ratio = 24.0;
+        REPORT_DATA.summary.late_night_messages = 342;
+        REPORT_DATA.summary.longest_streak_minutes = 145;
+        REPORT_DATA.health = {
+          score: 65, level: "轻度透支", badge_tone: "caution", catchphrase: "先跑通再说",
+          advice: "你已经很努力了，别再微调那 2px 了。AI 算力可以无限续杯，今晚把收尾留给明天的自己。",
+          fun_fact: "你为 AI 思考了 485 分钟 · 相当于手写 2.3 本中篇小说 · 浪费比例 16.4%"
+        };
+      }
+      const mood = autoSelectByMood(REPORT_DATA);
+      setTheme(pick(mood.themes));
+      setStyle(pick(mood.styles));
+      STATE.fortune = pick(FORTUNES);
+      document.getElementById("edition-banner").textContent = mood.banner;
+      renderAll();
+    }
+
+    function toggleAnonymize() {
+      STATE.anonymize = !STATE.anonymize;
+      const btn = document.getElementById("btn-anon");
+      btn.textContent = STATE.anonymize ? "隐私脱敏：开" : "隐私脱敏：关";
+      btn.classList.toggle("active", STATE.anonymize);
+      renderAgents();
+    }
+
+    function fmtNum(n) { return Number(n || 0).toLocaleString("en-US"); }
+
+    function renderAgents() {
+      const listEl = document.getElementById("agent-list");
+      listEl.innerHTML = "";
+      const agents = (REPORT_DATA.agents || []).slice(0, 5);
+      const maxShare = Math.max(...agents.map(a => a.share_pct || 0), 1);
+      agents.forEach((a, idx) => {
+        const displayName = STATE.anonymize ? `AI Agent #${idx + 1}` : a.name;
+        const w = Math.max(4, Math.round((a.share_pct / maxShare) * 100));
+        const row = document.createElement("div");
+        row.className = "agent-row";
+        const name = document.createElement("div");
+        name.className = "agent-name";
+        name.textContent = displayName;
+        const track = document.createElement("div");
+        track.className = "bar-track";
+        const fill = document.createElement("div");
+        fill.className = "bar-fill";
+        fill.style.width = `${w}%`;
+        track.appendChild(fill);
+        const meta = document.createElement("div");
+        meta.className = "agent-meta";
+        meta.textContent = `${fmtNum(a.human_tokens)} (${a.share_pct}%)`;
+        row.append(name, track, meta);
+        listEl.appendChild(row);
+      });
+    }
+
+    function renderAll() {
+      const s = REPORT_DATA.summary || {};
+      const h = REPORT_DATA.health || {};
+
+      document.getElementById("period-line").textContent =
+        `统计周期：${REPORT_DATA.period_label} · 已识别 ${s.active_agents_count || 0} 个本地 AI Agent`;
+
+      // 统计口径行：周期/范围 + 数据来源 + 选中但未发现的来源（不静默丢弃）
+      (function renderScope() {
+        const el = document.getElementById("scope-line");
+        if (!el) return;
+        const m = REPORT_DATA.meta || {};
+        const srcs = (Array.isArray(m.platforms) && m.platforms.length)
+          ? m.platforms.join(" · ") : "未识别来源";
+        const missing = Array.isArray(m.missing_sources) ? m.missing_sources.filter(Boolean) : [];
+        const rng = (m.range && m.range.length === 2) ? `${m.range[0]} ~ ${m.range[1]}` : (m.period || REPORT_DATA.period_label || "");
+        let txt = `范围 ${rng} · 来源：${srcs}`;
+        el.innerHTML = "";
+        const base = document.createElement("span");
+        base.className = "scope-src";
+        base.textContent = txt;
+        el.appendChild(base);
+        if (missing.length) {
+          const ms = document.createElement("span");
+          ms.className = "scope-missing";
+          ms.textContent = ` · 已选但未发现记录：${missing.join(" · ")}`;
+          el.appendChild(ms);
+        }
+      })();
+
+      // 可选 AI 装饰图（textless）：仅作页眉背景，不替代任何数据文字/图表
+      (function renderInk() {
+        const el = document.getElementById("ink-art");
+        if (!el) return;
+        const url = OPTIONS.ink_art;
+        if (url) {
+          el.style.setProperty("--ink-url", `url("${String(url).replace(/"/g, "")}")`);
+          el.hidden = false;
+        } else {
+          el.hidden = true;
+        }
+      })();
+
+      document.getElementById("stamp-level").textContent = h.level || "体检完成";
+      document.getElementById("stamp-date").textContent = REPORT_DATA.period_label || "";
+      document.getElementById("barcode-id").textContent = `RX-${REPORT_DATA.period_label || "AUDIT"}`;
+
+      const pill = document.getElementById("health-pill");
+      pill.textContent = h.level || "体检完成";
+      pill.className = "pill " + (h.badge_tone || "caution");
+
+      const score = Math.max(5, Math.min(100, Number(h.score || 65)));
+      const bat = document.getElementById("bat-fill");
+      bat.style.width = `${score}%`;
+      bat.style.background = score >= 80 ? "var(--healthy)" : (score >= 55 ? "var(--warn)" : "var(--alert)");
+      document.getElementById("bat-pct").textContent = `${score}%`;
+
+      document.getElementById("hero-tokens").textContent = fmtNum(s.human_tokens);
+      document.getElementById("hero-fun").textContent = h.fun_fact || "";
+      document.getElementById("hero-hours").textContent = `${s.active_hours ?? 0}h`;
+      document.getElementById("hero-msgs").textContent = `${fmtNum(s.human_messages)} 条`;
+
+      const hMinRaw = s.human_think_min, aMinRaw = s.ai_process_min;
+      const levSection = document.querySelector(".leverage-card");
+      if (hMinRaw == null && aMinRaw == null) {
+        if (levSection) levSection.style.display = "none";
+      } else {
+        if (levSection) levSection.style.display = "";
+        const hMin = Number(hMinRaw || 0), aMin = Number(aMinRaw || 0);
+        const tot = Math.max(1, hMin + aMin);
+        const hPct = Math.round((hMin / tot) * 100);
+        const aPct = 100 - hPct;
+        document.getElementById("lev-human").style.width = `${hPct}%`;
+        document.getElementById("lev-ai").style.width = `${aPct}%`;
+        document.getElementById("lev-human-txt").textContent =
+          hMinRaw == null ? "人类思考 未统计" : `人类思考 ${hMin} min (${hPct}%)`;
+        document.getElementById("lev-ai-txt").textContent =
+          aMinRaw == null ? "AI 回复 未统计" : `AI 回复 ≈${aMin} min 阅读量（估）(${aPct}%)`;
+        document.getElementById("lev-ratio").textContent =
+          (hMinRaw == null || aMinRaw == null) ? "人机杠杆率 未统计" : `人机杠杆率 ${(aMin / Math.max(1, hMin)).toFixed(2)}x`;
+      }
+
+      document.getElementById("vital-night").textContent = `${s.late_night_ratio ?? 0}%`;
+      document.getElementById("vital-night-sub").textContent = `${fmtNum(s.late_night_messages)} 条深夜指令`;
+      document.getElementById("vital-peak").textContent = s.peak_hour || "未统计";
+      document.getElementById("vital-streak").textContent = `${s.longest_streak_minutes ?? 0} min`;
+
+      renderAgents();
+
+      const rhythmEl = document.getElementById("rhythm-bars");
+      rhythmEl.innerHTML = "";
+      const buckets = REPORT_DATA.hourly_distribution;
+      if (!Array.isArray(buckets) || buckets.length !== 24) {
+        const empty = document.createElement("div");
+        empty.className = "agent-empty";
+        empty.style.gridColumn = "1 / -1";
+        empty.textContent = "未统计：数据源未提供 24 小时分布";
+        rhythmEl.appendChild(empty);
+      } else {
+        const maxB = Math.max(...buckets, 1);
+        buckets.forEach((v, hr) => {
+          const pct = v ? Math.max(5, Math.round((v / maxB) * 100)) : 0;
+          const isNight = hr >= 23 || hr < 5;
+          const col = document.createElement("div");
+          col.className = "r-col";
+          col.innerHTML = `<div class="r-bar ${isNight ? "night" : ""}" style="height:${pct}%;visibility:${v ? "visible" : "hidden"}"></div><div class="r-lbl">${hr % 3 === 0 ? String(hr).padStart(2, "0") : ""}</div>`;
+          rhythmEl.appendChild(col);
+        });
+      }
+
+      const chip = document.getElementById("catchphrase-chip");
+      if (h.catchphrase) {
+        chip.textContent = `口头禅：「${h.catchphrase}」`;
+        chip.style.display = "inline-block";
+      } else {
+        chip.style.display = "none";
+      }
+      document.getElementById("fortune-chip").textContent = STATE.fortune;
+      document.getElementById("rx-text").textContent = h.advice || "";
+      document.getElementById("gen-time").textContent = `GENERATED ${REPORT_DATA.generated_at || ""}`;
+
+      // 本周常用语：来自 keywords.py 预设白名单在同一 scope 事件上的统计。
+      // 不含原文引用、不硬编码；白名单未命中或数据未提供则整块隐藏。
+      (function renderTerms() {
+        const el = document.getElementById("weekly-terms");
+        if (!el) return;
+        const terms = Array.isArray(REPORT_DATA.terms) ? REPORT_DATA.terms.filter(t => t && t.word) : [];
+        el.innerHTML = "";
+        if (!terms.length) { el.hidden = true; return; }
+        el.hidden = false;
+        const title = document.createElement("strong");
+        title.textContent = "本周常用语";
+        el.appendChild(title);
+        terms.slice(0, 6).forEach(t => {
+          const c = document.createElement("span");
+          c.className = "chip";
+          c.textContent = `${t.word} · ${t.count} 次`;
+          el.appendChild(c);
+        });
+        const note = document.createElement("span");
+        note.className = "section-note";
+        note.textContent = "按预设词表匹配";
+        el.appendChild(note);
+      })();
+
+      // footer 左侧为数据来源标注；项目名+URL 固定在下方 project-credit，两者独立。
+      const plats = (REPORT_DATA.meta && Array.isArray(REPORT_DATA.meta.platforms) && REPORT_DATA.meta.platforms.length)
+        ? REPORT_DATA.meta.platforms.join(" · ")
+        : null;
+      document.getElementById("footer-src").textContent =
+        plats ? `数据来源：${plats}` : "数据来源：未识别";
+    }
+
+    function fitStage() {
+      if (document.body.classList.contains("capture-mode")) return;
+      const wrap = document.getElementById("stage-wrap");
+      const box = document.getElementById("stage-box");
+      const availW = Math.min(wrap.clientWidth - 8, 760);
+      const scale = Math.min(1, availW / 1080);
+      box.style.transform = `scale(${scale})`;
+      box.style.width = "1080px";
+      box.style.height = `${Math.round(1440 * scale)}px`;
+    }
+
+    // Boot：刻意选择、可复现。theme/style/fortune 显式给了就用给的；
+    // 没给（auto）时用 seed（显式 --seed）或数据哈希驱动的 PRNG 在 mood
+    // 候选里确定性挑一个——同一份报告永远渲出同一张卡，可复现可对比。
+    (function init() {
+      if (OPTIONS.capture_mode) document.body.classList.add("capture-mode");
+      STATE.anonymize = Boolean(OPTIONS.anonymize);
+      const mood = autoSelectByMood(REPORT_DATA);
+      document.getElementById("edition-banner").textContent = mood.banner;
+      const seed = (OPTIONS.seed !== null && OPTIONS.seed !== undefined)
+        ? (Number(OPTIONS.seed) >>> 0) : _seedFromData(REPORT_DATA);
+      const rand = _mulberry32(seed);
+      const theme = (OPTIONS.theme && OPTIONS.theme !== "auto")
+        ? OPTIONS.theme : pickSeeded(mood.themes, rand);
+      const style = (OPTIONS.style && OPTIONS.style !== "auto")
+        ? OPTIONS.style : pickSeeded(mood.styles, rand);
+      setTheme(theme);
+      setStyle(style);
+      STATE.fortune = pickFortune(OPTIONS.fortune) || pickSeeded(FORTUNES, rand);
+      renderAll();
+      fitStage();
+      window.addEventListener("resize", fitStage);
+    })();
+  </script>
+</body>
+</html>

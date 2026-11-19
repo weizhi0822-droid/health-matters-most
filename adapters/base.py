@@ -387,11 +387,44 @@ def open_sqlite_ro(path, timeout=5):
             pass
 
 
+def in_range(t, start, end):
+    """``t``（aware datetime）是否落在 [start, end] 闭区间内。
+
+    ``start`` / ``end`` 是 ``datetime.date`` 或 ``None``；比较统一在
+    GMT+8 下进行（与 ``parse_ts`` 同一时区口径）。``None`` 端不限制。
+    """
+    if t is None:
+        return False
+    if start is None and end is None:
+        return True
+    d = t.date() if hasattr(t, "date") else t
+    if start is not None and d < start:
+        return False
+    if end is not None and d > end:
+        return False
+    return True
+
+
 class Adapter:
     platform = "base"
 
     def available(self) -> bool:
         raise NotImplementedError
+
+    def set_date_range(self, start, end):
+        """可选：给适配器一个 (start_date, end_date) 闭区间提示。
+
+        实现了的适配器用它把日期过滤**下推**（SQL WHERE / 逐条跳过），
+        少读少攒；不实现的适配器走基类默认——上层 ``collect`` 仍会在
+        累加前按同一区间过滤，口径不会漏。两端为 ``datetime.date``，
+        ``None`` 表示不限。
+        """
+        self._date_range = (start, end)
+
+    def _in_date_range(self, t):
+        """适配器内部便捷判断：``t`` 是否在 set_date_range 给的区间内。"""
+        start, end = getattr(self, "_date_range", (None, None))
+        return in_range(t, start, end)
 
     def iter_records(self) -> Iterator[Rec]:
         raise NotImplementedError

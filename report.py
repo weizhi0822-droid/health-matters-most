@@ -30,8 +30,10 @@ try:
 except Exception:  # pragma: no cover - redact 不存在时退化为原样
     _redact = None
 
-from health_matters import (CN, DEFAULTS, KNOWN_PLATFORMS, collect_events,
-                            compute_window, default_sessions, resolve_range)
+from health_matters import (CN, DEFAULTS, KNOWN_PLATFORMS, breakdown_stats,
+                            collect_events, collect_recs, compute_window,
+                            default_sessions, resolve_range,
+                            _selected_missing_platforms, _terms_block)
 
 
 def _mask(s, raw=False):
@@ -469,8 +471,8 @@ def render_html(a, label, line, platform_note, compare=None):
   <div class="l">你自己敲的字</div></div>
   <div class="cell"><div class="v">{a["asst"]["chars"]:,}<span>字</span></div>
   <div class="l">AI 塞给你的字</div></div>
-  <div class="cell"><div class="v">{a["read_min"]}<span>分钟</span></div>
-  <div class="l">光读 AI 回复就要</div></div>
+  <div class="cell"><div class="v">{a["read_min"]}<span>分钟(估)</span></div>
+  <div class="l">光读 AI 回复就要<small style="opacity:.65">按 500 字/分估算</small></div></div>
   <div class="cell"><div class="v">{ratio_txt}</div>
   <div class="l">AI / 你 的产出字数比</div></div>
 </div>
@@ -479,7 +481,7 @@ def render_html(a, label, line, platform_note, compare=None):
 {_bar(100 - lose_pct, lose_pct)}
 <div class="legend">
   <span><b style="color:var(--a1)">■</b> 推进中 {round(100 - lose_pct, 1)}%</span>
-  <span><b style="color:var(--a2)">■</b> 损耗 {lose_pct}%（≈{a["lose_min"]} 分钟）</span>
+  <span><b style="color:var(--a2)">■</b> 损耗 {lose_pct}%（≈{a["lose_min"]} 分钟·估算）</span>
 </div>
 
 <h2>损耗从哪来<span class="en">低效信号拆解</span></h2>
@@ -503,7 +505,7 @@ def render_html(a, label, line, platform_note, compare=None):
 <div class="concl">
 <p>这个周期里，你被 AI 拽住 <b>{active_h:.1f} 小时</b>，按下 <b>{a["user"]["count"]}</b> 条指令，
 敲了 <b>{a["user"]["chars"]:,}</b> 字；而 AI 回给你 <b>{a["asst"]["chars"]:,}</b> 字，
-是 <b>{ratio_txt}</b>，光读完就要 <b>{a["read_min"]} 分钟</b>。</p>
+是 <b>{ratio_txt}</b>，光读完就要约 <b>{a["read_min"]} 分钟</b>（按 500 字/分估算）。</p>
 <p>其中有 <b>{lose} 次命中（{lose_pct}%），涉及 {lose_msgs} 条消息</b>是催促、重复追问、纠错或情绪——
 这部分多半不是表达问题，而是<b>进度看不见、规则没固化</b>造成的。</p>
 <p>把它压下去的办法不是"更努力"，而是：汇报只看结论、进度做成可查的看板、
@@ -749,10 +751,42 @@ def _render_compare(compare):
 def build(period, anchor, agent, platform, sessions, home,
           gap_min, think_gap_min, paths=None, compare=False):
     start, end, label, line = resolve_range(period, anchor)
-    events, platforms = collect_events(agent, platform, sessions, home, start, end,
-                                      paths=paths)
+    # 收集一次 Rec，同时展开事件流（同一份数据）——v2.4.2 起报告默认也带
+    # by_platform/by_hour/late_night，让 card_html.py 不需要再跑第二次扫描。
+    recs = collect_recs(agent, platform, sessions, home, start, end, paths=paths)
+    events = [(r.ts, r.role, r.text) for r in recs]
+    platforms = {r.platform for r in recs}
     a = analyze(events, gap_min, think_gap_min)
     note = ("平台：" + "/".join(sorted(platforms))) if platforms else ""
+
+    # 阶段2.4.2：与 health_matters.py --json 同口径——常用语白名单统计与
+    # 「已选但未发现」来源披露直接挂在结构化结果上，卡片默认就有完整区块。
+    if a is not None:
+        _terms, _kwres = _terms_block(events)
+        if _terms is not None:
+            a["terms"] = _terms
+        if _kwres is not None:
+            a["keywords"] = _kwres
+        a["label"] = label
+        a["range"] = [start.isoformat(), end.isoformat()]
+        a["platforms"] = sorted(platforms)
+        _sel, _missing = _selected_missing_platforms(platform, platforms,
+                                                     paths=paths)
+        if _sel:
+            a["scope"] = {"selected_platforms": _sel,
+                          "missing_platforms": _missing}
+        if _missing:
+            a["missing_sources"] = _missing
+
+        # 与 health_matters.py --json 一致的平台分布/24h/深夜指标，
+        # 直接挂进 base（card_html.py 将 analysis.base 作为 human 消费）。
+        try:
+            bs = breakdown_stats(recs)
+            if isinstance(a.get("base"), dict):
+                a["base"].update(bs)
+            a["breakdown"] = bs
+        except Exception:
+            pass
 
     cmp_rows = []
     if compare:
@@ -829,6 +863,25 @@ def main():
     ap.add_argument("--raw", action="store_true",
                     help="典型原声保留原文（默认已脱敏：用户名/数字/open_id/token）")
     a = ap.parse_args()
+    agent_selected = any(arg == "--agent" or arg.startswith("--agent=") for arg in sys.argv[1:])
+    if a.platform == "auto" and (agent_selected or a.home) and not a.path:
+        a.platform = "openclaw"
+
+    if not (a.path or a.home or a.platform != "auto" or a.agent != ap.get_default("agent") or a.demo or a.doctor) and not a.date:
+        try:
+            import probe as _probe
+            _inv = _probe.inventory()
+            _safe = _probe.describe_inventory(_inv, default_period=a.period)
+        except Exception as e:
+            _safe = ("本机数据清点失败：{}\n"
+                     "请显式给 --platform / --agent / --home / --path /"
+                     " --period 后重试。".format(e))
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+        print(_safe)
+        return 0
 
     analyze._raw = bool(getattr(a, "raw", False))
     if a.raw:
@@ -888,6 +941,14 @@ def main():
     # --demo：拿内置示例跑，不碰真实数据。
     # 用途：刚 clone 下来、本机还没装任何 AI 工具的人，也能验证代码能跑。
     demo_file = os.path.join(HERE, "examples", "demo-chat.jsonl")
+    if not os.path.exists(demo_file):
+        # pip 安装后从 <prefix>/share/health-matters-most/examples/ 取
+        for _base in {sys.prefix, sys.exec_prefix, sys.base_prefix}:
+            _c = os.path.join(_base, "share", "health-matters-most",
+                              "examples", "demo-chat.jsonl")
+            if os.path.exists(_c):
+                demo_file = _c
+                break
     if getattr(a, "demo", False):
         if not os.path.exists(demo_file):
             sys.stderr.write("✗ 演示数据缺失：%s\n" % demo_file)
@@ -919,6 +980,11 @@ def main():
         except Exception:
             print(_probe.describe(rep))
         return 0 if _probe.total_rows(rep) or rep.get("others") else 1
+
+    if not (a.path or a.home or a.platform != "auto" or a.agent != ap.get_default("agent") or a.demo or a.doctor):
+        import probe
+        print(probe.describe_inventory(probe.inventory(a.home), default_period=a.period))
+        return 0
 
     anchor = (dt.datetime.strptime(a.date, "%Y-%m-%d").date() if a.date
               else dt.datetime.now(CN).date())
@@ -1030,8 +1096,13 @@ def main():
             except OSError:
                 pass
             payload["dedup"] = dedup_summary
-        print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
+        print(json.dumps(payload, ensure_ascii=True, indent=2, default=str))
         return
+
+    if not a.out and not a.demo:
+        print(f"{line} | 你的消息 {ana['user']['count']} 条 | 约 {ana['base']['tokens']} token")
+        print("[CONFIRM_REQUIRED] 未生成 HTML，请先确认 AI 出图方式（生图或模板）")
+        return 0
 
     out = a.out or os.path.join(DEFAULTS["out_dir"], f"selfreport-{label}.html")
     with open(out, "w", encoding="utf-8") as fh:

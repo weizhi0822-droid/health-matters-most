@@ -1,24 +1,27 @@
 # -*- coding: utf-8 -*-
 """机器探测：自己弄明白「这台机器上的 AI 对话数据在哪」。
 
-设计前提：**用户不该知道自己的数据在哪，也不该被要求去查。**
+设计前提：**默认只查已知平台路径与显式配置位置，不做广域磁盘扫描。**
 
 老版本的失败模式是：默认只看 ``~/.openclaw``，一旦实例把状态目录
 设到了别处（``OPENCLAW_HOME=C:\\recover`` 之类），它就安静地读到 0 条，
-然后输出一份空报告——看起来「跑成功了」，实际什么都没有。用户唯一的
-出路是自己去翻配置、翻目录、甚至写适配器。这不该是用户的问题。
+然后输出一份空报告——看起来「跑成功了」，实际什么都没有。但反过来
+做全盘反查更糟：把 ``C:\\`` 整块盘都扫一遍又慢又越权，还可能在共享
+机上把别人家数据翻出来。
 
-本模块负责把这步自动化：
+本模块的策略收口为：
 
 1. 从环境变量拿线索（``OPENCLAW_HOME`` / ``OPENCLAW_STATE_DIR`` / ``OPENCLAW_CONFIG_PATH``）
-2. 从常见位置猜（``~/.openclaw``、``~``）
-3. 从磁盘上**反查**：找形如 ``agents/<name>/agent/openclaw-agent.sqlite``
-   或 ``agents/<name>/sessions/*.jsonl`` 的目录，反推出状态根
+2. 从常见已知位置查（``~/.openclaw``、``~``、``$HEALTH_PROBE_ROOTS`` 里
+   显式命名的根）——**不再默认扫盘符根/系统目录**
+3. 对显式命名的根做**有界**反查（深度、条目数、跳过 symlink/junction），
+   找 ``agents/<name>/agent/openclaw-agent.sqlite`` 或
+   ``agents/<name>/sessions/*.jsonl``，并把实际覆盖范围写进报告
 4. 对每个候选真的连一次库、数一次行，把「有文件」和「有数据」分开报
 
 其他框架（Claude Code / Codex / Gemini CLI / Cursor）按各自的约定路径探测。
 
-对外只暴露三件事：``scan()`` 出清单、``roots()`` 出 OpenClaw 候选根、
+对外只暴露三件事：``scan()`` 出清单、``roots()`` 出候选根、
 ``describe()`` 出人能读的诊断文本。
 """
 import datetime as dt
@@ -43,9 +46,12 @@ FRAMEWORK_HINTS = {
     "cursor": [".cursor"],
 }
 
-# 反查磁盘时，最多往下看几层。够覆盖 C:\recover、/opt/x/state 这类布局，
-# 又不会把整块磁盘扫一遍。
+# 反查显式命名根时，最多往下看几层、每层最多枚举多少条目。
+# 只作用于用户显式给的根（``--home`` / ``HEALTH_PROBE_ROOTS``），
+# 不再对盘符根/系统目录做广域扫描。
 _MAX_DEPTH = 3
+_MAX_LIST_PER_DIR = 2000   # 单目录枚举条目上限，防超大目录卡死
+_SKIP_LINKS = True          # 跳过 symlink/junction，避免回环与越权
 
 
 # ---------------------------------------------------------------- 候选根
@@ -81,20 +87,23 @@ def _common_roots():
     return out
 
 
-def _scan_bases():
-    """磁盘反查的起点：浅扫这些目录，找像 OpenClaw 状态根的文件夹。"""
+def _scan_bases(explicit_roots=None):
+    """磁盘反查的起点：只扫**显式命名**的根，不默认扫盘符/系统目录。
+
+    ``explicit_roots`` 为用户显式给的目录列表（``--home`` /
+    ``HEALTH_PROBE_ROOTS`` 环境变量）。``None``/空 → 只退回 ``~`` 本身
+    一层（不递归），让「没指路」的默认行为不越权。
+    """
+    if explicit_roots:
+        out = []
+        for p in explicit_roots:
+            n = _norm(p)
+            if n and n not in out:
+                out.append(n)
+        return out
+    # 默认：只含 home 一层（不再加盘符根 / /opt / /srv 等系统目录）。
     home = os.path.expanduser("~")
-    bases = [home, os.path.dirname(home)]
-    # Windows 上盘符根的直接子目录（C:\recover 这种）
-    if os.name == "nt":
-        for drive in ("C:\\", "D:\\"):
-            if os.path.isdir(drive):
-                bases.append(drive)
-    else:
-        for p in ("/opt", "/srv", "/data", "/var/lib", "/home", "/mnt", "/vol1"):
-            if os.path.isdir(p):
-                bases.append(p)
-    return [b for b in bases if os.path.isdir(b)]
+    return [home] if os.path.isdir(home) else []
 
 
 def _looks_like_state_root(path):
@@ -111,34 +120,55 @@ def _looks_like_state_root(path):
     return os.path.basename(path) == ".openclaw"
 
 
-def _reverse_lookup():
-    """从磁盘上反推状态根。
+def _reverse_lookup(explicit_roots=None):
+    """从显式命名的根有界反推状态根（跳过 symlink/junction）。
 
     判据：某目录下存在 ``agents/<name>/agent/openclaw-agent.sqlite``
     或 ``agents/<name>/sessions``。命中就把它的父级（或它自己）当根。
+
+    ``explicit_roots`` 为空时只浅扫 ``~`` 一层，不做递归——默认
+    「没指路」不做广域探测。覆盖范围与限制写进 ``_reverse_lookup.stats``。
     """
     found = []
-    for base in _scan_bases():
+    stats = {"scanned_bases": 0, "dirs_listed": 0, "links_skipped": 0,
+             "bounded": True, "bases": []}
+    for base in _scan_bases(explicit_roots):
+        stats["scanned_bases"] += 1
+        stats["bases"].append(base)
         try:
-            level1 = [os.path.join(base, d) for d in os.listdir(base)]
+            level1 = [os.path.join(base, d)
+                      for d in os.listdir(base)[:_MAX_LIST_PER_DIR]]
         except OSError:
             continue
         for p in level1:
             if not os.path.isdir(p):
                 continue
+            if _SKIP_LINKS and os.path.islink(p):
+                stats["links_skipped"] += 1
+                continue
+            stats["dirs_listed"] += 1
             if _looks_like_state_root(p):
                 found.append(p)
                 continue
-            # 再往下一层（/opt/foo/state 这种）
+            # 再往下一层（显式根下的 state/ 这种），同样有界 + 跳链
             if _depth(p) < _MAX_DEPTH:
                 try:
-                    for q in os.listdir(p):
-                        qp = os.path.join(p, q)
-                        if os.path.isdir(qp) and _looks_like_state_root(qp):
-                            found.append(qp)
+                    subs = os.listdir(p)[:_MAX_LIST_PER_DIR]
                 except OSError:
-                    pass
+                    continue
+                for q in subs:
+                    qp = os.path.join(p, q)
+                    if _SKIP_LINKS and os.path.islink(qp):
+                        stats["links_skipped"] += 1
+                        continue
+                    if os.path.isdir(qp) and _looks_like_state_root(qp):
+                        found.append(qp)
+    _reverse_lookup.stats = stats
     return found
+
+
+_reverse_lookup.stats = {"scanned_bases": 0, "dirs_listed": 0,
+                          "links_skipped": 0, "bounded": True, "bases": []}
 
 
 def _depth(path):
@@ -173,7 +203,10 @@ def roots(explicit=None, strict=False):
     cand += _env_roots()
     cand += [os.path.join(os.path.expanduser("~"), ".openclaw"),
              os.path.expanduser("~")]
-    cand += _reverse_lookup()
+    # 显式命名根：HEALTH_PROBE_ROOTS（os.pathsep 分隔）追加的已知位置。
+    extra = [p for p in (os.environ.get("HEALTH_PROBE_ROOTS") or "").split(
+        os.pathsep) if p]
+    cand += _reverse_lookup(extra)
     cand += _common_roots()
 
     out = []
@@ -375,7 +408,9 @@ def scan(explicit_root=None):
       "roots":    [...],
     }
     """
-    result = {"openclaw": [], "others": [], "roots": []}
+    result = {"openclaw": [], "others": [], "roots": [],
+              "discovery": dict(getattr(_reverse_lookup, "stats",
+                                        {}) or {})}
     _seen_db = {}   # 真实路径 -> 已记录的条目，防止 junction/别名重复计数
 
     # strict=True：explicit 不存在时让 InvalidPathError 直接冒上去，
@@ -465,6 +500,167 @@ def total_rows(rep):
     return sum(r.get("rows", 0) for r in rep["openclaw"])
 
 
+# ---------------------------------------------------------------- 轻量清点
+# 首次运行 / 默认入口的「有哪些数据」清点。**只查路径与元数据存在性**，
+# 不读会话正文、不对正文表做 COUNT / 全表扫、不 fallback 到全平台。
+# 产出给「用户选择数据源 + 日期范围 + 渲染方式」的 onboarding 用。
+
+KNOWN_PLATFORM_LABELS = (
+    ("openclaw", "OpenClaw"),
+    ("claude-code", "Claude Code"),
+    ("codex", "Codex CLI"),
+    ("gemini-cli", "Gemini CLI"),
+    ("cursor", "Cursor"),
+    ("antigravity", "Antigravity"),
+    ("opencode", "OpenCode"),
+    ("cline", "Cline"),
+    ("roo-code", "Roo Code"),
+)
+
+
+def _platform_presence(home, plat):
+    """已知平台的约定位置是否存在（只看路径存在性，不数文件、不读内容）。"""
+    from pathlib import Path
+    if plat == "opencode":
+        candidates = [Path(home) / ".local/share/opencode/opencode.db"]
+        if os.getenv("XDG_DATA_HOME") and home == os.path.expanduser("~"):
+            candidates.append(Path(os.environ["XDG_DATA_HOME"]) / "opencode/opencode.db")
+        return next((str(p) for p in candidates if p.is_file()), None)
+    if plat == "antigravity":
+        candidates = [Path(home) / ".gemini" / app for app in ("antigravity-cli", "antigravity")]
+        return next((str(p) for p in candidates if p.is_dir()), None)
+    if plat in ("cline", "roo-code"):
+        from adapters.cline_roo import ClineAdapter, RooCodeAdapter, _global_storage_roots
+        cls = ClineAdapter if plat == "cline" else RooCodeAdapter
+        candidates = (p / cls.extension_id / "tasks" for p in
+                      _global_storage_roots(Path(home), home == os.path.expanduser("~")))
+        return next((str(p) for p in candidates if p.is_dir()), None)
+    for rel in FRAMEWORK_HINTS.get(plat, []):
+        p = os.path.join(home, rel)
+        if os.path.isdir(p):
+            return p
+    return None
+
+
+def inventory(home=None):
+    """轻量清单：本机有哪些数据源（仅路径/元数据存在性）。
+
+    返回 ``{"sources":[...], "scanned_roots":[...], "agents":[...]}``：
+
+    * ``sources`` 每条 ``{platform, kind, root, agent, path, status}``——
+      ``status`` 为 ``detected``（存在约定路径/库）或 ``absent``。
+      **绝不读正文、不做 COUNT。**
+    * ``agents`` 为 OpenClaw 状态根下实际探测到的 agent id 列表
+      （仅目录名枚举，不进 sessions/agent 目录读文件）。
+    * ``scanned_roots`` 为实际看过的状态根。
+
+    ``home`` 显式给定时只看该状态根；``None`` 时用环境变量与 ``~`` 候选
+    （与 ``roots()`` 同一套已知位置，不递归全盘）。
+    """
+    explicit_home = home
+    home = home or os.path.expanduser("~")
+    roots_tried = []
+    sources = []
+    agents = []
+
+    # OpenClaw：列出每个状态根下的 agent 与其后端形态（文件/库），仅存在性。
+    seen_agent_root = set()
+    for root in roots(explicit_home):
+        if root in roots_tried:
+            continue
+        roots_tried.append(root)
+        for ag in agents_in(root):
+            if ag not in agents:
+                agents.append(ag)
+            kind = None
+            path = None
+            # 只探测存在性：库在 → sqlite 后端；sessions 目录在 → jsonl 后端。
+            db = sqlite_path(root, ag)
+            if os.path.exists(db):
+                kind, path = "sqlite", db
+            else:
+                sd = sessions_dir(root, ag)
+                if os.path.isdir(sd):
+                    kind, path = "jsonl", sd
+            if not kind:
+                continue
+            key = (os.path.realpath(path).lower(), ag)
+            if key in seen_agent_root:
+                continue
+            seen_agent_root.add(key)
+            sources.append({
+                "platform": "openclaw", "kind": kind,
+                "root": root, "agent": ag, "path": path,
+                "status": "detected",
+            })
+
+    # 其他已知平台：约定路径存在 → detected；不存在 → absent（显式标注）。
+    detected_platforms = {s["platform"] for s in sources}
+    for plat, label in KNOWN_PLATFORM_LABELS:
+        if plat == "openclaw":
+            continue
+        p = _platform_presence(home, plat)
+        if p:
+            sources.append({"platform": plat, "kind": "dir",
+                            "root": home, "agent": None, "path": p,
+                            "status": "detected", "label": label})
+        elif plat not in detected_platforms:
+            sources.append({"platform": plat, "kind": "dir",
+                            "root": home, "agent": None, "path": None,
+                            "status": "absent", "label": label})
+
+    return {"sources": sources, "scanned_roots": roots_tried,
+            "agents": sorted(agents)}
+
+
+def describe_inventory(inv, default_period="week"):
+    """把轻量清单写成人能读的选择提示（onboarding 文案）。"""
+    L = []
+    detected = [s for s in inv["sources"] if s["status"] == "detected"]
+    absent = [s for s in inv["sources"] if s["status"] == "absent"]
+
+    if not detected:
+        L.append("没在本机发现已知 AI 工具的会话数据。")
+        L.append("")
+        L.append("（本次只做了轻量路径清点，未读取任何会话正文，"
+                 "也未对数据库做全表统计。）")
+        L.append("")
+        L.append("如果你的数据在自定义位置，请用 --home <状态目录> 或"
+                 " --path <会话目录> 指明后重试。")
+        return "\n".join(L)
+
+    L.append("本机检测到以下来源（仅路径清点，未读取会话正文）：")
+    L.append("")
+    oc = [s for s in detected if s["platform"] == "openclaw"]
+    others = [s for s in detected if s["platform"] != "openclaw"]
+    if oc:
+        L.append("  OpenClaw 状态根：")
+        for s in oc:
+            L.append("    · agent={:<12} 后端={}".format(
+                s["agent"], s["kind"]))
+    if others:
+        L.append("  其他平台：")
+        for s in others:
+            L.append("    · {}".format(s.get("label") or s["platform"]))
+    if absent:
+        L.append("")
+        L.append("  未检测到数据（可能未安装或无会话）: {}".format(
+            "、".join(s.get("label") or s["platform"] for s in absent)))
+    L.append("")
+    L.append("下一步（需要你明确选择，默认不扫、不出图）：")
+    L.append("  1. 扫哪些来源：--platform <平台名> 或 --agent <OpenClaw agent>")
+    L.append("     （可选：{}；不传不扫）".format(
+        ", ".join(sorted({s['platform'] for s in detected} | {"openclaw"}))))
+    L.append("  2. 看哪个范围：--period day|week|month|year"
+             "（默认 {}）或 --date YYYY-MM-DD".format(default_period))
+    L.append("  3. 出什么图：出 HTML 体检卡 → card_html.py，"
+             "出 AI 生图提示词 → promptkit.py --render-mode image；"
+             "只要报告文本/JSON → report.py --json")
+    L.append("")
+    L.append("例：python report.py --platform openclaw --agent main --period week")
+    return "\n".join(L)
+
+
 # ---------------------------------------------------------------- 人读文本
 def describe(rep):
     """把扫描结果写成人能读的诊断文本（给 --doctor 用）。"""
@@ -475,9 +671,17 @@ def describe(rep):
     if not oc and not other:
         L.append("✗ 没在这台机器上找到任何可读的 AI 对话数据。")
         L.append("")
-        L.append("我找过这些地方：")
+        L.append("我找过这些地方（已知平台路径 + 显式配置位置，不做全盘扫描）：")
         for r in roots()[:8]:
             L.append("  - " + r)
+        _disc = rep.get("discovery") or {}
+        if _disc.get("scanned_bases"):
+            L.append("")
+            L.append("  反查覆盖：{} 个显式根、列出 {} 个目录、跳过 {} 个链接"
+                     "（有界遍历，跳过 symlink/junction）".format(
+                         _disc.get("scanned_bases", 0),
+                         _disc.get("dirs_listed", 0),
+                         _disc.get("links_skipped", 0)))
         L.append("")
         L.append("如果你确定用过 AI 编程/对话工具，可能是：")
         L.append("  1. 数据在自定义位置 → 加 --home <状态目录> 重试")
@@ -507,6 +711,16 @@ def describe(rep):
         for r in other:
             L.append("    · {:<12} {} 个文件  {}".format(
                 r["platform"], r["files"], r["path"]))
+
+    _disc = rep.get("discovery") or {}
+    if _disc.get("scanned_bases"):
+        L.append("")
+        L.append("（覆盖范围：仅已知平台路径 + 显式命名根；反查 {} 个根、"
+                 "列出 {} 个目录、跳过 {} 个链接，未做全盘扫描。"
+                 " 若数据在非默认位置请用 --home / --path 指明。".format(
+                     _disc.get("scanned_bases", 0),
+                     _disc.get("dirs_listed", 0),
+                     _disc.get("links_skipped", 0)))
 
     return "\n".join(L)
 

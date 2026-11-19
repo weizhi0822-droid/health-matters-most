@@ -1,4 +1,4 @@
-# CHECKOUT-IDENTITY — 审计 checkout 路径核对证据（只读索引）
+﻿# CHECKOUT-IDENTITY — 审计 checkout 路径核对证据（只读索引）
 
 生成时间：2026-10-23 02:15 EDT（本机，阶段 3a 终审残余 P1/P2 修补完成后重生成）
 生成方式：只读核对，不改任何源码 / AUDIT-* 文件。
@@ -72,7 +72,7 @@
 Astra 阶段 2g 终审未通过项（仅证据文档质量，代码/测试无问题）：
 
 - **U+2026 / U+FFFD 清理**：`tests/*.md` 全部 8 份证据文档统一把 `U+2026` 替换为 `...`（三 ASCII 点）、把 `U+FFFD` 替换为 `<redacted>`；UTF-8 写入后逐文件读回核验通过。本轮共清理 `U+2026` 41 处、`U+FFFD` 1 处。
-- **`phase2g_evidence.md` 修复后样本全部替换为真实 ASCII 值**：`AKIAIO...MPLE` → `AKIAI…PLE`、`ghp_12...GHIJ` → `ghp_a…789`、`xoxb-1...ghij` → `xoxb-…tUv` 等。表格中"修复前"列保留 `...` 形态（表示原 broken 样本就是截断形态），"修复后"列给出 `.py` 源文件中的真实 ASCII 值。
+- **`phase2g_evidence.md` 修复后样本全部替换为真实 ASCII 值**：`AKIAIO...MPLE` → `AKIAI...PLE`、`ghp_12...GHIJ` → `ghp_a...789`、`xoxb-1...ghij` → `xoxb-...tUv` 等。表格中"修复前"列保留 `...` 形态（表示原 broken 样本就是截断形态），"修复后"列给出 `.py` 源文件中的真实 ASCII 值。
 - **`phase2e_evidence.md` 计数口径统一**：脚本是 33 条 `check()` 调用（PASS 33），其中 1 条 check 汇总全部 55 条凭据样本。文档在测试退出码行明确标注 `PASS 33/0（33 个断言，覆盖 55 条矩阵样本；样本数 ≠ PASS 断言数）`，消除「55 断言 vs 33 PASS」的矛盾。
 
 未改动任何 `.py` / `docs/canonical-event-identity.md` / `AUDIT-*` / 适配器。所有 `.py` SHA256 与阶段 2g 完成后一致。
@@ -176,7 +176,7 @@ Astra 阶段 3a 终审准许进入阶段 4，本轮做「可开源」门槛的�
 **凭据扫描**
 
 - `git ls-files` + 全仓库扫描 `AKIA`/`ASIA`/`ghp_`/`gho_`/`ghs_`/`ghr_`/`ghu_`/`glpat-`/`npm_`/`pypi-`/`xox[baprs]-`/`xapp-`/`sk-`/`AIza`/`Bearer` 共 15 类模式。
-- 在 `tests/` 之外零命中。`tests/` 内命中均为合成样本（顺序字符 `ghp_a…789`、AWS 官方文档公开示例 `AKIAI…PLE` / `wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY`），属于阶段 2d/2e 证据材料，不是泄露。
+- 在 `tests/` 之外零命中。`tests/` 内命中均为合成样本（顺序字符 `ghp_a...789`、AWS 官方文档公开示例 `AKIAI...PLE` / `wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY`），属于阶段 2d/2e 证据材料，不是泄露。
 
 **CHECKOUT-IDENTITY 一致性**
 

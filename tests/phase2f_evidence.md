@@ -1,4 +1,4 @@
-# 阶段 2f 闭环证据 —— 真实凭据校验 / URL 编码 + JSON 嵌套 / namespace 边界文档化
+﻿# 阶段 2f 闭环证据 —— 真实凭据校验 / URL 编码 + JSON 嵌套 / namespace 边界文档化
 
 日期：2026-10-22 23:23 EDT · 执行模型 devin/swe-2 · 修改前备份在 `.audit-backups/phase2f-20261022/`
 （含 `tests/run_phase2e.py`、`docs/canonical-event-identity.md`、`tests/CHECKOUT-IDENTITY.md`、`tests/phase2e_evidence.md`）
@@ -25,7 +25,7 @@
 ASCII 串的展示截断，不是文件实际内容。字节级证据：
 
 ```
-"aws_akia"   → b'AKIAI…PLE'         (20 chars, AWS 官方文档示例)
+"aws_akia"   → b'AKIAI...PLE'         (20 chars, AWS 官方文档示例)
 "gh_ghp"     → ghp_ + 24 chars                 (28 chars 全长，合法 base62)
 "npm"        → npm_ + 38 chars                 (42 chars 全长)
 "tg_bot"     → 123456789: + 35 chars           (46 chars 全长)

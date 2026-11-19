@@ -1,4 +1,4 @@
-# 阶段 2d 闭环证据 —— 脱敏扩展 + canonical 最小策略 + 冲突 cluster
+﻿# 阶段 2d 闭环证据 —— 脱敏扩展 + canonical 最小策略 + 冲突 cluster
 
 日期：2026-10-22 · 执行模型 devin/swe-2 · 修改前备份在 `.audit-backups/phase2d-20261022/`
 （含 `redact.py`、`report.py`、`health_matters.py`、`adapters/{discover,base}.py`、
@@ -27,13 +27,13 @@ Astra 在阶段2c 通过后给出阶段2d 范围，三块互不重叠：
 | HTTP Auth header | `(authorization\|x-api-key\|x-auth-token)[:=] (bearer\|basic\|token) xxx` | `Authorization: Bearer abc123xyz789` |
 | 裸 Basic | `Basic\s+[A-Za-z0-9_.+/=]{6,}` | `Basic dGVzdA==` |
 | JWT | `eyJ...\....\....` 三段 | `eyJhbGciOiJIUzI1NiJ9....` |
-| AWS access key | `(AKIA\|ASIA\|ABIA\|ACCA)[0-9A-Z]{16}` | `AKIAI…PLE` |
+| AWS access key | `(AKIA\|ASIA\|ABIA\|ACCA)[0-9A-Z]{16}` | `AKIAI...PLE` |
 | AWS secret field | `(aws_secret_access_key\|aws_secret\|secret_access_key)[:=]...` | `aws_secret_access_key=wJalrXUtnFEMIK...` |
 | GitHub PAT | `(ghp\|gho\|ghu\|ghs\|ghr)_[A-Za-z0-9]{20,}` | `ghp_1234567890...` |
-| GitLab PAT | `glpat-[A-Za-z0-9_-]{15,}` | `glpat…jkl` |
+| GitLab PAT | `glpat-[A-Za-z0-9_-]{15,}` | `glpat...jkl` |
 | npm | `npm_[A-Za-z0-9]{30,}` | `npm_abcdef...` |
 | pypi | `pypi-[A-Za-z0-9_-]{15,}` | `pypi-AgEIcHl...` |
-| Slack | `xox[baprs]\|xapp-...` | `xoxb-…78-...` |
+| Slack | `xox[baprs]\|xapp-...` | `xoxb-...78-...` |
 | Telegram | `\d{8,10}:[A-Za-z0-9_-]{30,}` | `1234567890:ABCdef...` |
 | 连接串密码 | `scheme://user:pass@host` 掩 `:pass@` 段 | `postgres://admin:SuperSecret123@db` |
 | 通用字段 | `password\|passwd\|pwd\|secret\|api_secret\|client_secret\|access_token\|refresh_token\|auth_token` `[:=]` 值 | `password=mysecret123` |
@@ -70,8 +70,8 @@ canonical model / 新平台适配器。
 'Authorization: Bearer abc123xyz789SECRET'      'Authorization: Bearer <token>'  ← 漏 'Authorization: Bearer'
 'Basic dGVzdA=='                                'Basic dGVzdA=='                  ← 完全不掩
 'jwt eyJhbG...'                                    'jwt <jwt>'                       ← 部分（仅 eyJ 前缀命中）
-'AKIAI…PLE'                          'AKIAI…PLE'             ← 完全不掩
-'ghp_1…HIJ'            'ghp_1…HIJ'  ← 完全不掩
+'AKIAI...PLE'                          'AKIAI...PLE'             ← 完全不掩
+'ghp_1...HIJ'            'ghp_1...HIJ'  ← 完全不掩
 'postgres://admin:SuperSecret123@db.example.com' '<url>'                            ← 整串吃掉
 'password=mysecret123'                          'password=mysecret123'             ← 完全不掩
 '::1' / 'fe80::1'                                不掩                              ← IPv6 缺失

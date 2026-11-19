@@ -446,7 +446,8 @@ def main():
 
         rc, so, se = run([PY, "report.py", "--home", leak_home,
                           "--agent", "*", "--date", "2026-10-20",
-                          "--period", "day"])
+                          "--period", "day",
+                          "--out", os.path.join(tmp, "report-449.html")])
         check("report html rc=0", rc == 0, "rc=%d se=%r" % (rc, se[:300]))
         html_path = so.strip().splitlines()[-1]
         with open(html_path, encoding="utf-8") as fh:
@@ -646,7 +647,8 @@ def main():
 
         rc, so, se = run([PY, "report.py", "--home", ch3,
                           "--agent", "*", "--date", "2026-10-20",
-                          "--period", "day"])
+                          "--period", "day",
+                          "--out", os.path.join(tmp, "report-649.html")])
         html_path = so.strip().splitlines()[-1]
         with open(html_path, encoding="utf-8") as fh:
             doc = fh.read()

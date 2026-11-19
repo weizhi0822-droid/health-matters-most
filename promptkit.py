@@ -1,297 +1,398 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
-健康最重要 · 生图提示词包生成器（promptkit）
+Health Matters Most — Prompt Kit (v2.2)
 
-把「真实指标 + SPEC 风格」→ 各主流生图模型的「可粘贴提示词」。
-
-⚠️ 出图前置：先与使用者确认用哪个生图模型；本工具已按常见模型分别适配。
-
-用法：
-  python3 promptkit.py --period week --style A --model all
-  python3 promptkit.py --period day --style C --model midjourney,ideogram
-输出：out/prompts/<label>-<style>.md  +  每个模型一个 .txt
+Upgrades:
+  1. 6-Block Share Card Architecture across all 5 styles (A-E) and 14 image models:
+     Header + Hero Metric + Vital Signs + Multi-Agent Breakdown + 24h Rhythm + Rx Footer.
+  2. Pre-generation human confirmation support (`--render-mode ask|image|html`) so AI
+     or users explicitly choose between AI image generation and zero-model HTML screenshot
+     (`card_html.py`) before generating.
+  3. 100% backwards-compatible CLI flags and `hm.build_model(...)` integration.
 """
-import argparse, os, sys, datetime as dt
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import health_matters as hm  # noqa
+from __future__ import annotations
 
-# ---- SPEC 的五套风格 ----
-STYLES = {
-    "A": {"name": "极简数字卡",
-          "en": "minimalist number card, off-white background, a thin teal accent bar on top, "
-                "large clean sans-serif title, one oversized hero number, rounded white cards, modern flat design",
-          "cn": "极简数字卡，米白背景，顶部一条青绿色细色条，大号无衬线标题，一个超大主数字，圆角白卡，现代扁平风"},
-    "B": {"name": "体检报告（梗）",
-          "en": "vintage medical checkup report, aged paper texture, table rows, a red doctor stamp, retro typography",
-          "cn": "复古体检报告，做旧纸张质感，表格行，红色医生盖章，复古排版"},
-    "C": {"name": "深夜电台",
-          "en": "dark background with neon blue-purple glow, moody late-night vibe, soft light, quiet melancholic",
-          "cn": "深色背景 + 霓虹蓝紫光晕，深夜氛围，柔光，安静略带 emo"},
-    "D": {"name": "手账贴纸",
-          "en": "warm beige paper, handwritten style, washi tape, sticky notes, cute stickers scattered around",
-          "cn": "米黄纸纹背景，手写体，胶带/便签/贴纸元素随机散布，温暖可爱"},
-    "E": {"name": "数据海报",
-          "en": "bold constructivist data poster, big flat color blocks, heavy black numerals as the visual subject",
-          "cn": "大色块构成主义数据海报，粗黑体数字当视觉主体，潮流适合转发"},
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import health_matters as hm  # type: ignore
+except ImportError:
+    hm = None
+
+
+STYLES: Dict[str, Dict[str, str]] = {
+    "A": {
+        "name": "极简数字卡",
+        "en": "minimalist number card, off-white background, a thin teal accent bar on top, large clean sans-serif title, one oversized hero number, rounded white cards, crisp 6-block Swiss grid layout, modern flat design",
+        "cn": "极简数字卡，米白背景，顶部一条青绿色细色条，大号无衬线标题，一个超大主数字，圆角白卡，清晰 6 区块瑞士网格排版，现代扁平风",
+    },
+    "B": {
+        "name": "体检报告（梗）",
+        "en": "vintage medical checkup report, aged paper texture, structured 6-section clinical chart and table rows, a red doctor stamp, retro editorial typography",
+        "cn": "复古体检报告，做旧纸张质感，结构化 6 区块体检单与表格行，红色医生盖章，复古刊物排版",
+    },
+    "C": {
+        "name": "深夜电台",
+        "en": "dark midnight background with neon blue-purple glow, moody late-night vibe, glowing 24-hour circadian bar strip, soft light, quiet melancholic editorial poster",
+        "cn": "深色背景 + 霓虹蓝紫光晕，深夜氛围，带发光 24 小时节律条，柔光，安静略带 emo 的数据海报",
+    },
+    "D": {
+        "name": "手账贴纸",
+        "en": "warm beige paper, handwritten style, washi tape, sticky notes for vital signs and agent bars, cute stickers scattered around, cozy structured journal layout",
+        "cn": "米黄纸纹背景，手写体，用便签纸和贴纸分区呈现生命体征与多 Agent 占比条，胶带元素点缀，温暖可爱",
+    },
+    "E": {
+        "name": "数据海报",
+        "en": "bold constructivist data poster, big flat color blocks, heavy black numerals as the visual subject, structured multi-agent bar chart and 24-hour rhythm strip",
+        "cn": "大色块构成主义数据海报，粗黑体数字当视觉主体，搭配多 Agent 占比条与 24 小时节律条，潮流适合转发",
+    },
 }
 
-# ---- 主流生图模型适配表：(key, 显示名, 类别, 尺寸/备注) ----
-# 类别：mj=Midjourney参数式；sd=正/负提示词；nl-en=英文自然语言；text=擅长文字渲染；nl-cn=中文自然语言
-MODELS = [
-    ("midjourney", "Midjourney", "mj",    "--ar 3:4 --v 6.1 --style raw"),
-    ("sdxl",       "Stable Diffusion XL", "sd", "1080x1440"),
-    ("flux",       "FLUX.1", "sd",        "1080x1440"),
-    ("dalle3",     "DALL·E 3", "nl-en",   "1024x1536"),
-    ("gpt-image",  "GPT Image（ChatGPT）", "nl-en", "1024x1536"),
-    ("gemini",     "Gemini / Nano Banana", "nl-en", "1080x1440"),
-    ("ideogram",   "Ideogram", "text",    "1080x1440"),
-    ("recraft",    "Recraft", "text",     "1080x1440"),
-    ("seedream",   "即梦 Seedream", "nl-cn", "1080x1440"),
-    ("kling",      "可灵 Kling", "nl-cn",  "1080x1440"),
-    ("wanx",       "通义万相", "nl-cn",     "1080x1440"),
-    ("hunyuan",    "腾讯混元生图", "nl-cn", "1080x1440"),
-    ("wenxin",     "文心一格", "nl-cn",     "1080x1440"),
-    ("qwen-image", "通义千问生图", "nl-cn",   "1080x1440"),
-]
-MODEL_BY_KEY = {k: (k, n, c, s) for k, n, c, s in MODELS}
+# (chinese_text_accuracy, layout_control, general_availability)
+MODEL_SCORE: Dict[str, Tuple[int, int, int]] = {
+    "ideogram": (5, 5, 5),
+    "gpt-image": (5, 4, 4),
+    "gemini": (4, 4, 5),
+    "seedream": (4, 4, 4),
+    "recraft": (4, 5, 3),
+    "qwen-image": (4, 3, 4),
+    "kling": (3, 4, 4),
+    "wanx": (3, 3, 4),
+    "hunyuan": (3, 3, 4),
+    "wenxin": (3, 3, 4),
+    "dalle3": (2, 3, 4),
+    "flux": (2, 4, 5),
+    "midjourney": (1, 5, 4),
+    "sdxl": (1, 3, 5),
+}
 
-# ---- 模型能力评分：让 AI 自己选，不用回头问人 ----
-# 这张卡片的硬需求是「中文 + 精确数字」，所以文字渲染能力权重最高。
-# 分数不是厂商排名，是「能不能把数字画对」的工程判断。
-MODEL_SCORE = {
-    # key:            (中文文字准确度, 版面控制, 通用可用性)
-    "ideogram":      (5, 5, 5),   # 文字渲染最强，中文也稳
-    "gpt-image":     (5, 4, 4),   # 对话式理解好，数字基本能守住
-    "gemini":        (4, 4, 5),   # Nano Banana 文字进步很大
-    "recraft":       (4, 4, 4),   # 设计感强，文字可控
-    "seedream":      (4, 4, 4),   # 中文原生，国内可用
-    "qwen-image":    (4, 3, 4),
-    "hunyuan":       (3, 3, 4),
-    "wanx":          (3, 3, 4),
-    "wenxin":        (3, 3, 3),
-    "kling":         (3, 3, 3),
-    "dalle3":        (3, 3, 3),
-    "flux":          (2, 4, 4),   # 画面好，中文弱
-    "sdxl":          (2, 4, 4),   # 同上，需 negative prompt
-    "midjourney":    (1, 5, 4),   # 画面最强，但中文/数字几乎不靠谱
+MODELS: Dict[str, Dict[str, str]] = {
+    "ideogram": {"family": "text", "label": "Ideogram", "size": "1080x1440"},
+    "gpt-image": {"family": "nl-en", "label": "GPT Image", "size": "1024x1536"},
+    "gemini": {"family": "nl-en", "label": "Gemini / Nano Banana", "size": "1080x1440"},
+    "recraft": {"family": "text", "label": "Recraft", "size": "1080x1440"},
+    "dalle3": {"family": "nl-en", "label": "DALL-E 3", "size": "1024x1536"},
+    "seedream": {"family": "nl-cn", "label": "即梦 Seedream", "size": "1080x1440"},
+    "kling": {"family": "nl-cn", "label": "可灵 Kling", "size": "1080x1440"},
+    "wanx": {"family": "nl-cn", "label": "通义万相 Wanx", "size": "1080x1440"},
+    "hunyuan": {"family": "nl-cn", "label": "腾讯混元", "size": "1080x1440"},
+    "wenxin": {"family": "nl-cn", "label": "文心一格", "size": "1080x1440"},
+    "qwen-image": {"family": "nl-cn", "label": "Qwen Image", "size": "1080x1440"},
+    "flux": {"family": "sd", "label": "FLUX", "size": "1080x1440"},
+    "sdxl": {"family": "sd", "label": "SDXL", "size": "1080x1440"},
+    "midjourney": {"family": "mj", "label": "Midjourney v6.1", "size": "3:4"},
 }
 
 
-def rank_models():
-    """按「能不能把中文数字画对」排序，返回 [(score, key, name)]。"""
-    out = []
-    for k, n, c, _s in MODELS:
-        cn, layout, avail = MODEL_SCORE.get(k, (2, 3, 3))
-        # 中文准确度权重最高：这张卡画错数字就废了
-        out.append((cn * 3 + layout * 2 + avail * 1, k, n))
-    out.sort(reverse=True)
-    return out
+def score_of(mk: str) -> int:
+    cn, lay, avail = MODEL_SCORE.get(mk, (1, 1, 1))
+    return cn * 3 + lay * 2 + avail * 1
 
 
-def auto_models(limit=3):
-    """给 AI 用的默认选择：不指定就用评分最高的前三。"""
-    return [k for _sc, k, _n in rank_models()[:limit]]
+def rank_models() -> List[Tuple[str, int, Tuple[int, int, int]]]:
+    ranked = [(mk, score_of(mk), MODEL_SCORE[mk]) for mk in MODELS]
+    ranked.sort(key=lambda x: (-x[1], x[0]))
+    return ranked
 
 
-def _exact(m):
-    """把卡片模型里的「精确文字/数字」抽出来，供各模板原样嵌入。"""
-    items_cn = "；".join(f"{l} {v} {u}" for l, v, u in m["items"])
-    items_cn = items_cn.replace("；", "；\n    ")
+def auto_models(limit: int = 3) -> List[str]:
+    return [mk for mk, _, _ in rank_models()[:limit]]
+
+
+def _exact(m: Dict[str, Any]) -> Dict[str, str]:
+    """Map health_matters.build_model() output into 6-block exact-text fields."""
+    items_raw = m.get("items") or []
+    items_fmt = ";\n    ".join(f"{l} {v} {u}".strip() for l, v, u in items_raw)
+
+    # Multi-agent breakdown (optional list/dict from upgraded health_matters.py)
+    agents = m.get("agents") or m.get("platforms_breakdown") or []
+    if isinstance(agents, dict):
+        total = sum(agents.values()) or 1
+        agents_fmt = " | ".join(
+            f"{k}: {v:,} ({round(v / total * 100, 1)}%)"
+            for k, v in sorted(agents.items(), key=lambda kv: -kv[1])[:5]
+        )
+    elif isinstance(agents, list) and agents:
+        parts = []
+        for a in agents[:5]:
+            if isinstance(a, dict):
+                parts.append(f"{a.get('name', 'Agent')}: {a.get('human_tokens', a.get('messages', 0))} ({a.get('share_pct', 0)}%)")
+            else:
+                parts.append(str(a))
+        agents_fmt = " | ".join(parts)
+    else:
+        plats = m.get("platforms") or []
+        agents_fmt = ", ".join(plats) if plats else "本地 AI Agent"
+
+    rhythm_note = m.get("rhythm_summary") or (
+        f"深夜作战占比 {m['late_night_pct']}% · 高峰时段 {m.get('peak_hour', '--:--')}"
+        if "late_night_pct" in m
+        else "24 小时交互节律柱状条（23:00–05:00 深夜时段高亮警示）"
+    )
+
     return {
-        "title": m["title"],
-        "sub": m["subtitle"],
-        "hero_k": m["hero_label"],
-        "hero_v": m["hero_value"],
-        "hero_u": m["hero_unit"],
-        "hero_sub": m["hero_sub"],
-        "grade": f'{m["grade_label"]}：{m["grade"]}',
-        "items": items_cn,
-        "note": m["note"],
+        "title": str(m.get("title", "健康最重要")),
+        "sub": str(m.get("subtitle", "")),
+        "hero_k": str(m.get("hero_label", "人类消耗")),
+        "hero_v": str(m.get("hero_value", "0")),
+        "hero_u": str(m.get("hero_unit", "")),
+        "hero_sub": str(m.get("hero_sub", "")),
+        "grade": f"{m.get('grade_label', '健康评级')}：{m.get('grade', '')}",
+        "items": items_fmt,
+        "agents": agents_fmt,
+        "rhythm": rhythm_note,
+        "note": str(m.get("note", "")),
     }
 
 
-def _b_mj(m, st, name, size):
-    e = _exact(m)
-    return (f"# {name}\n参数：{size}\n\n"
-            f"{st['en']}, vertical 3:4 social media card, "
-            f"big Chinese headline text \"健康最重要\", subtitle \"{e['sub']}\", "
-            f"hero label \"{e['hero_k']}\" with an oversized number {e['hero_v']} {e['hero_u']}, "
-            f"small stat boxes 【{e['items']}】, grade \"{e['grade']}\", caption \"{e['note']}\". "
-            f"{size.split('  ')[0] if False else ''}"
-            f"--ar 3:4 --v 6.1 --style raw\n\n"
-            "# ⚠️ MJ 对中文与精确数字渲染较弱：建议只让它出「版面/氛围」，"
-            "再用图像编辑把精确数字叠上去；或数字密集时改用 Ideogram / Recraft。")
+def _b_text(ex: Dict[str, str], st: Dict[str, str], cfg: Dict[str, str]) -> str:
+    return (
+        f"Vertical 3:4 ({cfg['size']}) infographic poster, {st['en']}.\n"
+        f"Strictly render ALL Chinese/English text and numbers VERBATIM without altering any digit.\n"
+        f"Use a clean 6-block vertical layout:\n"
+        f"1) Header: title \"{ex['title']}\", subtitle \"{ex['sub']}\", top-right stamp badge \"{ex['grade']}\".\n"
+        f"2) Hero card: label \"{ex['hero_k']}\", giant bold numeral \"{ex['hero_v']} {ex['hero_u']}\", caption \"{ex['hero_sub']}\".\n"
+        f"3) Vital signs 3-column cards:\n    {ex['items']}\n"
+        f"4) Multi-agent breakdown horizontal bars: {ex['agents']}.\n"
+        f"5) 24-hour circadian mini bar strip highlighting 23:00-05:00 in coral red: {ex['rhythm']}.\n"
+        f"6) Footer prescription banner: \"{ex['note']}\" and subtle repo watermark \"github.com/weizhi0822-droid/health-matters-most\"."
+    )
 
 
-def _b_sd(m, st, name, size):
-    e = _exact(m)
-    pos = (f"{st['en']}, vertical 3:4 social card, clean modern graphic design, "
-           f"big Chinese title text \"健康最重要\", oversized hero number {e['hero_v']} {e['hero_u']}, "
-           f"stat boxes 【{e['items']}】, caption text, off-white paper, teal accent, rounded cards, "
-           f"crisp legible Chinese typography, poster, high detail")
-    neg = ("低质量, blurry, distorted text, garbled characters, wrong numbers, extra text, "
-           "watermark, signature, jpeg artifacts, cluttered, deformed, bad anatomy")
-    return (f"# {name}\n尺寸：{size}\n\n"
-            f"PROMPT:\n{pos}\n\nNEGATIVE PROMPT:\n{neg}\n\n"
-            "# 建议：CFG 5–7 / Steps 30+；数字若渲染不准，后期用图层叠加。")
+def _b_nl_en(ex: Dict[str, str], st: Dict[str, str], cfg: Dict[str, str]) -> str:
+    return (
+        f"Create a crisp 3:4 ({cfg['size']}) social share card in the style of: {st['en']}.\n"
+        f"CRITICAL RULE: Keep every single number and Chinese phrase 100% exact. Do not invent or round metrics.\n"
+        f"Structure the poster into 6 balanced blocks from top to bottom:\n"
+        f"- Block 1 (Header): \"{ex['title']}\" | \"{ex['sub']}\" | Badge: \"{ex['grade']}\"\n"
+        f"- Block 2 (Hero Metric): \"{ex['hero_k']}\" -> oversized \"{ex['hero_v']} {ex['hero_u']}\" ({ex['hero_sub']})\n"
+        f"- Block 3 (Vital Signs row): {ex['items']}\n"
+        f"- Block 4 (Multi-Agent horizontal bar chart): {ex['agents']}\n"
+        f"- Block 5 (24h Circadian Strip, night 23:00-05:00 highlighted): {ex['rhythm']}\n"
+        f"- Block 6 (Health Prescription & Footer): \"{ex['note']}\" · github.com/weizhi0822-droid/health-matters-most"
+    )
 
 
-def _b_nl_en(m, st, name, size):
-    e = _exact(m)
-    return (f"# {name}（{size}，自然语言/对话式提示）\n\n"
-            f"Generate a vertical 3:4 social-media data card. Style: {st['en']}.\n"
-            f"Render the following text EXACTLY as written (Chinese must be correct):\n"
-            f"- Big title: 健康最重要\n"
-            f"- Subtitle: {e['sub']}\n"
-            f"- Hero: label \"{e['hero_k']}\" with an oversized number {e['hero_v']} {e['hero_u']}\n"
-            f"- Stat boxes:\n    {e['items']}\n"
-            f"- Grade badge: {e['grade']}\n"
-            f"- Caption: \"{e['note']}\"\n\n"
-            f"Clean modern flat layout, generous whitespace. "
-            f"Every digit must match the values above exactly — do not change any number.")
+def _b_nl_cn(ex: Dict[str, str], st: Dict[str, str], cfg: Dict[str, str]) -> str:
+    return (
+        f"请绘制一张竖版 3:4（{cfg['size']}）的高清信息图分享卡片，视觉风格：{st['cn']}。\n"
+        f"严格要求：所有中文文字与数字必须 100% 原样渲染，严禁改动任何数字或编造指标，留白充足、字体清晰无乱码。\n"
+        f"画面按自上而下 6 个区块清晰排布：\n"
+        f"1. 顶部眉标：主标题「{ex['title']}」，副标题「{ex['sub']}」，右上角评级徽章「{ex['grade']}」。\n"
+        f"2. 核心大数字卡：标签「{ex['hero_k']}」，超大号数字「{ex['hero_v']} {ex['hero_u']}」，副说明「{ex['hero_sub']}」。\n"
+        f"3. 生命体征三栏卡片：\n    {ex['items']}\n"
+        f"4. 多 Agent 消耗占比横向进度条：{ex['agents']}。\n"
+        f"5. 24 小时交互节律极简柱状条（23:00–05:00 深夜时段标红警示）：{ex['rhythm']}。\n"
+        f"6. 底部健康处方栏：「{ex['note']}」，底栏极小字水印「github.com/weizhi0822-droid/health-matters-most」。"
+    )
 
 
-def _b_text(m, st, name, size):
-    e = _exact(m)
-    return (f"# {name}（擅长文字渲染，{size}）\n\n"
-            f"Vertical 3:4 social card. {st['en']}.\n"
-            f"Render these texts EXACTLY, no changes, crisp legible Chinese typography:\n"
-            f"  Title:   健康最重要\n"
-            f"  Subtitle:{e['sub']}\n"
-            f"  Hero:    {e['hero_k']} = {e['hero_v']} {e['hero_u']}\n"
-            f"  Stats:   【{e['items']}】\n"
-            f"  Grade:   {e['grade']}\n"
-            f"  Caption: {e['note']}\n\n"
-            f"All digits pixel-accurate and identical to the values above. Clean layout, strong hierarchy.")
+def _b_mj(ex: Dict[str, str], st: Dict[str, str], _cfg: Dict[str, str]) -> str:
+    return (
+        f"{st['en']}, structured 6-section vertical infographic poster, clean Swiss grid, "
+        f"title \"{ex['title']}\", giant numeral \"{ex['hero_v']} {ex['hero_u']}\", "
+        f"badge \"{ex['grade']}\", multi-agent bar chart, 24-hour rhythm strip, "
+        f"high legibility, zero clutter --ar 3:4 --v 6.1 --style raw"
+    )
 
 
-def _b_nl_cn(m, st, name, size):
-    e = _exact(m)
-    return (f"# {name}（竖版 3:4，自然语言提示）\n\n"
-            f"生成一张竖版（3:4）数据分享卡片，风格：{st['cn']}。\n"
-            f"文字内容必须原样呈现、不得改写任何数字：\n"
-            f"  大标题：健康最重要\n"
-            f"  副标题：{e['sub']}\n"
-            f"  主数字：{e['hero_v']} {e['hero_u']}（标签：{e['hero_k']}）\n"
-            f"  小指标：\n    {e['items']}\n"
-            f"  评级：{e['grade']}\n"
-            f"  底部文案：{e['note']}\n\n"
-            f"排版干净现代，中文字体清晰规范，数字与上述完全一致。")
+def _b_sd(ex: Dict[str, str], st: Dict[str, str], cfg: Dict[str, str]) -> str:
+    pos = (
+        f"masterpiece, high-res 3:4 infographic card ({cfg['size']}), {st['en']}, "
+        f"6-block clean layout, title '{ex['title']}', big bold number '{ex['hero_v']} {ex['hero_u']}', "
+        f"horizontal progress bars, 24h bar strip, crisp typography"
+    )
+    neg = "blurry text, garbled letters, watermark, cluttered layout, low contrast, deformed numerals"
+    return f"Positive ({cfg['size']}, CFG 5-7, Steps 30+):\n{pos}\n\nNegative:\n{neg}"
 
 
-_BUILDERS = {"mj": _b_mj, "sd": _b_sd, "nl-en": _b_nl_en, "text": _b_text, "nl-cn": _b_nl_cn}
+_BUILDERS = {
+    "text": _b_text,
+    "nl-en": _b_nl_en,
+    "nl-cn": _b_nl_cn,
+    "mj": _b_mj,
+    "sd": _b_sd,
+}
 
 
-def prompts_for(m, style_key, model_key):
-    st = STYLES[style_key]
-    k, name, cat, size = MODEL_BY_KEY[model_key]
-    return _BUILDERS[cat](m, st, name, size)
-
-
-def build(period, date, agent, sessions, style_key, model_keys, out_dir,
-          platform="auto", home=None, paths=None):
-    """与 report.py 同一套数据通路：collect_events → adapters.collect。
-
-    此前 promptkit 自己走 load_records(sess)（只读 OpenClaw 单一 sessions 目录），
-    结果在「数据在 SQLite 后端 / 非默认 home / 其他框架」的机器上永远拿到空，
-    但同周期的 report.py 却能出报告——口径不一致是 bug。这里统一改走
-    collect_events，与其他入口保持一致。
-    """
-    anchor = (dt.datetime.strptime(date, "%Y-%m-%d").date() if date
-              else dt.datetime.now(hm.CN).date())
-    start, end, label, line = hm.resolve_range(period, anchor)
-    sess = sessions or hm.default_sessions(agent)
-    events, platforms = hm.collect_events(agent, platform, sess, home, start, end,
-                                          paths=paths)
-    s = hm.compute_window(events, hm.DEFAULTS["gap_min"], hm.DEFAULTS["think_gap_min"])
-    m = hm.build_model(period, s, start, end, line, platforms)
+def build(
+    m: Dict[str, Any],
+    style_key: str,
+    model_keys: List[str],
+    out_dir: str,
+    label: str,
+    metrics_json_hint: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[List[str]]]:
     if m.get("empty"):
         return None, None
 
+    st = STYLES[style_key]
+    ex = _exact(m)
     os.makedirs(out_dir, exist_ok=True)
-    sections = [f"# 生图提示词包 · {STYLES[style_key]['name']}（{label}）",
-                "", f"> 引擎：health_matters.py --period {period}｜风格 {style_key}｜"
-                    f"⚠️ 数字务必原样呈现", ""]
-    written = []
+
+    txt_paths: List[str] = []
+    md_lines = [
+        f"# Health Matters Most · 6 区块生图提示词包 ({label} / 风格 {style_key}: {st['name']})",
+        "",
+        "> **铁律**：所有统计数字必须原样渲染，不得由生图模型改写。",
+        "> **没有生图模型？** 可直接改用零依赖 HTML 截图框架（数字 100% 精准零乱码）：",
+        f"> `python card_html.py --input {metrics_json_hint or f'out/health-{label}.json'} --theme warm --html-out out/card-{label}.html --png-out out/card-{label}.png`",
+        "",
+    ]
+
     for mk in model_keys:
-        txt = prompts_for(m, style_key, mk)
-        fn = os.path.join(out_dir, f"{label}-{style_key}-{mk}.txt")
-        with open(fn, "w", encoding="utf-8") as fh:
-            fh.write(txt + "\n")
-        written.append(fn)
-        sections += [f"## {MODEL_BY_KEY[mk][1]}", "", "```", txt, "```", ""]
+        cfg = MODELS[mk]
+        prompt = _BUILDERS[cfg["family"]](ex, st, cfg)
+        txt_path = os.path.join(out_dir, f"{label}-{style_key}-{mk}.txt")
+        Path(txt_path).write_text(prompt + "\n", encoding="utf-8")
+        txt_paths.append(txt_path)
+
+        md_lines.extend([
+            f"## {cfg['label']} (`{mk}` · 综合评分 {score_of(mk)})",
+            "",
+            "```text",
+            prompt,
+            "```",
+            "",
+        ])
 
     md_path = os.path.join(out_dir, f"{label}-{style_key}.md")
-    with open(md_path, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(sections))
-    return md_path, written
+    Path(md_path).write_text("\n".join(md_lines), encoding="utf-8")
+    return md_path, txt_paths
 
 
-def main():
-    ap = argparse.ArgumentParser(description="健康最重要 · 生图提示词包生成器")
-    ap.add_argument("--period", choices=["day", "week", "month", "year"], default="day")
-    ap.add_argument("--date", default=None, help="锚点日期 YYYY-MM-DD")
-    ap.add_argument("--agent", default=hm.DEFAULTS["agent"])
-    ap.add_argument("--sessions", default=None)
-    ap.add_argument("--style", default="A", choices=list(STYLES.keys()) + ["all"])
-    ap.add_argument("--model", default="auto",
-                    help="auto（AI 自己选评分最高的三个）| all | 逗号分隔："
-                         + ",".join(MODEL_BY_KEY))
-    ap.add_argument("--platform", default="auto",
-                    help="auto（自动发现）| all | openclaw | 逗号分隔")
-    ap.add_argument("--home", default=None,
-                    help="各框架记录目录的上级 home，默认 $OPENCLAW_HOME 或 ~")
-    ap.add_argument("--path", default=None,
-                    help="通用目录/文件：任何存 JSONL/JSON 对话的路径")
-    ap.add_argument("--rank", action="store_true",
-                    help="只打印模型排名，不出提示词")
-    ap.add_argument("--out-dir", default=None)
-    a = ap.parse_args()
-
-    if a.rank:
-        print(f"{'分数':>4}  {'模型':<22} 说明")
-        print("-" * 60)
-        for sc, k, n in rank_models():
-            cn, layout, avail = MODEL_SCORE.get(k, (2, 3, 3))
-            print(f"{sc:>4}  {k:<22} {n}（中文{cn}/版面{layout}/可用{avail}）")
-        print("\n评分只看一件事：能不能把中文和精确数字画对。")
-        print("大厂排名、画面美感、出图速度都不在评分内。")
-        return
-
-    out_dir = a.out_dir or os.path.join(hm.DEFAULTS["out_dir"], "prompts")
-    styles = list(STYLES.keys()) if a.style == "all" else [a.style]
-    if a.model in ("auto", ""):
-        model_keys = auto_models()
-        print("🤖 自动选择：" + "、".join(MODEL_BY_KEY[k][1] for k in model_keys)
-              + "（可用 --rank 看完整排名）", file=sys.stderr)
-    elif a.model == "all":
-        model_keys = [k for k, _, _, _ in MODELS]
-    else:
-        model_keys = [x.strip() for x in a.model.split(",") if x.strip() in MODEL_BY_KEY]
-        bad = [x.strip() for x in a.model.split(",") if x.strip() not in MODEL_BY_KEY]
-        if bad:
-            print("未知模型：", bad, "可用：", list(MODEL_BY_KEY), file=sys.stderr)
-
-    for sk in styles:
-        md, _ = build(a.period, a.date, a.agent, a.sessions, sk, model_keys, out_dir,
-                      platform=a.platform, home=a.home, paths=a.path)
-        if md:
-            print(md)
-        else:
-            print(f"[{sk}] 无数据，跳过")
-            sys.stderr.write(
-                "ℹ 提示：与 report.py 同一套数据通路。\n"
-                "  · 想先看看本机有什么数据 → python3 report.py --doctor\n"
-                "  · 想换数据位置          → --home / --path\n"
-                "  · 想换周期              → --period day|week|month|year\n")
+def print_rank() -> None:
+    print("生图模型综合能力排行 (中文文字*3 + 版面控制*2 + 可用性*1):")
+    for idx, (mk, sc, (cn, lay, av)) in enumerate(rank_models(), start=1):
+        print(f"  {idx:>2}. {MODELS[mk]['label']:<22} ({mk:<11}) 总分={sc:>2}  [中文={cn}, 版面={lay}, 可用={av}]")
 
 
-if __name__ == "__main__":
+def prompt_render_mode_confirmation() -> str:
+    """Interactive confirmation when human runs promptkit.py directly in a TTY."""
+    print("\n=== 生成分享图前请确认出图方式 ===")
+    print("  [A] AI 直接生图（输出 6 区块生图提示词包，交给生图模型绘制）")
+    print("  [B] HTML 模板渲染并截图（无需生图模型，100% 精准排版零乱码）")
+    choice = input("请选择 [A/B]（默认 B）: ").strip().lower()
+    return "image" if choice in {"a", "image"} else "html"
+
+
+def main() -> int:
     try:
         import iocfg
         iocfg.setup_stdio()
     except Exception:
         pass
-    main()
+    default_agent = hm.DEFAULTS["agent"] if hm and hasattr(hm, "DEFAULTS") else "main"
+    default_out = os.path.join(hm.DEFAULTS["out_dir"], "prompts") if hm and hasattr(hm, "DEFAULTS") else "out/prompts"
+
+    p = argparse.ArgumentParser(description="Generate 6-block image prompts or route to HTML share card.")
+    p.add_argument("--period", default="day", choices=["day", "week", "month", "year"])
+    p.add_argument("--date", default=None)
+    p.add_argument("--agent", default=default_agent)
+    p.add_argument("--sessions", default=None)
+    p.add_argument("--style", default="A", help="A/B/C/D/E or all")
+    p.add_argument("--model", default="auto", help="auto / all / comma-separated model keys")
+    p.add_argument("--platform", default="auto", help="auto / all / openclaw / comma-separated")
+    p.add_argument("--home", default=None)
+    p.add_argument("--path", default=None)
+    p.add_argument("--rank", action="store_true", help="Only print model ranking.")
+    p.add_argument("--out-dir", default=None)
+    p.add_argument(
+        "--render-mode",
+        choices=["ask", "image", "html"],
+        default="ask",
+        help="ask: 出图前先与人确认方式（默认）；image: 直接出生图提示词；"
+             "html: 打印 card_html.py 指引。",
+    )
+    p.add_argument("--theme", default="warm",
+                   choices=["warm", "midnight", "starlight", "morandi", "cyber",
+                            "forest", "matcha", "sunset", "peach", "lavender"])
+    a = p.parse_args()
+    agent_selected = any(arg == "--agent" or arg.startswith("--agent=") for arg in sys.argv[1:])
+    if a.platform == "auto" and (agent_selected or a.home) and not a.path:
+        a.platform = "openclaw"
+
+    if a.rank:
+        print_rank()
+        return 0
+
+    # --render-mode 显式传 image/html 视为「已与人确认」；默认 ask 时：
+    # TTY 里交互问，非交互（脚本/管道）打印确认提示并退出，绝不擅自选。
+    mode = a.render_mode
+    if mode == "ask":
+        if sys.stdin.isatty():
+            mode = prompt_render_mode_confirmation()
+        else:
+            print(
+                "[CONFIRM_REQUIRED] 生成分享图前请先与用户确认出图方式：\n"
+                "  1) 方式 A — AI 直接生图（传入 --render-mode image）\n"
+                "  2) 方式 B — HTML 模板渲染并截图（传入 --render-mode html）"
+            )
+            return 0
+
+    if mode == "html":
+        print("请先生成一份报告 JSON，再渲染卡片：")
+        print(f"python card_html.py --input REPORT.json --theme {a.theme} "
+              f"--html-out out/card-{a.period}.html --png-out out/card-{a.period}.png")
+        return 0
+
+    if not (a.home or a.path or a.platform != "auto" or a.agent != default_agent):
+        import probe
+        print(probe.describe_inventory(probe.inventory(a.home), default_period=a.period))
+        return 0
+
+    if hm is None:
+        print("错误：未找到同目录下的 health_matters.py，请在仓库根目录运行。", file=sys.stderr)
+        return 2
+
+    style_keys = list(STYLES.keys()) if a.style == "all" else [a.style.upper()]
+    for sk in style_keys:
+        if sk not in STYLES:
+            print(f"错误：未知风格 {sk}，可选 {list(STYLES.keys())} 或 all。", file=sys.stderr)
+            return 2
+
+    if a.model == "auto":
+        model_keys = auto_models(3)
+    elif a.model == "all":
+        model_keys = [mk for mk, _, _ in rank_models()]
+    else:
+        model_keys = [x.strip() for x in a.model.split(",") if x.strip() in MODELS]
+        if not model_keys:
+            print(f"错误：无效模型列表 {a.model}。", file=sys.stderr)
+            return 2
+
+    out_dir = a.out_dir or default_out
+
+    # 与 report.py / health_matters.py 同一数据通路：
+    # collect_events → compute_window → build_model。
+    import datetime as _dt
+    anchor = _dt.datetime.strptime(a.date, "%Y-%m-%d").date() if a.date else _dt.datetime.now(hm.CN).date()
+    start, end, label, line = hm.resolve_range(a.period, anchor)
+    sess = a.sessions or (hm.default_sessions(a.agent) if hasattr(hm, "default_sessions") else None)
+    events, plats = hm.collect_events(
+        a.agent, a.platform, sess, a.home, start, end,
+        paths=a.path.split(os.pathsep) if a.path else None,
+    )
+    events.sort(key=lambda e: e[0])
+    s = hm.compute_window(events) if events else None
+    m = hm.build_model(a.period, s, start, end, line, plats)
+    m["label"] = m.get("label") or label
+
+    for sk in style_keys:
+        md_path, _ = build(m, sk, model_keys, out_dir, label)
+        if md_path is None:
+            print(f"[{sk}] 无数据，跳过")
+            print("排查提示：请运行 python report.py --doctor --json，或检查 --home / --path / --period。", file=sys.stderr)
+        else:
+            print(f"[{sk}] 已生成 6 区块生图提示词包: {md_path}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

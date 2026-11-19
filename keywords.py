@@ -28,13 +28,30 @@ DRIVE = ["继续", "接着", "接着干", "继续跑", "别停", "不要偷懒",
          "改一下", "看一下", "弄一下", "搞定它", "都可以", "上"]
 
 
+# 单字白名单词会严重误报（如 "上" 命中一切含 "上" 的句子）。
+# 统计时跳过长度为 1 的词，避免把无意义单字当成高频用语。
+_MIN_TERM_LEN = 2
+
+
 def count_terms(texts, terms):
-    joined = "\n".join(texts)
+    """在同一 scope 的用户消息文本上统计预设白名单词命中次数。
+
+    - 只用预设 ``terms`` 白名单，不做开放词频、不引用原文。
+    - 过滤单字词（``_MIN_TERM_LEN``），消除单字假阳性。
+    - 同一行内长短词重叠时，长词优先（如 "辛苦了" 命中后不再重复计 "辛苦"）。
+    """
+    terms = [t for t in terms if t and len(t) >= _MIN_TERM_LEN]
     hits = {}
-    for t in terms:
-        n = joined.count(t)
-        if n:
-            hits[t] = n
+    for line in texts:
+        if not line:
+            continue
+        # 每行独立计数；长词优先匹配，避免子串重叠双计。
+        for t in sorted(terms, key=len, reverse=True):
+            n = line.count(t)
+            if not n:
+                continue
+            hits[t] = hits.get(t, 0) + n
+            line = line.replace(t, "\x00")  # 已匹配片段置空，短词不再重复命中
     return hits
 
 
