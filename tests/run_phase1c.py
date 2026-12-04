@@ -427,8 +427,8 @@ def main():
                     "(text, session_id, role, timestamp, message_id)")
         con.execute("create table session_windows(session_id, session_key)")
         # 双后端同一事件合并前提是作用域兼容：sqlite session_id 与 jsonl 文件名
-        # 指向同一会话（生产环境两者一致，这里用同一 uuid）
-        same_sid = "sid-00000000-0000-0000-0000-0000000000dd"
+        # 指向同一会话（生产环境两者一致——文件名就是会话 uuid）
+        same_sid = "00000000-0000-0000-0000-0000000000dd"
         con.execute("insert into session_windows values(?,?)",
                     (same_sid, 'agent:main:main'))
         con.execute("insert into session_transcript_fts values(?,?,?,?,?)",

@@ -298,8 +298,10 @@ def main():
             "recs=list(a.iter_records())\n"
             "print(len(recs), len(_dedup(recs)))\n"
             "for r in recs: print(r.source_id, r.identity_uncertain)" % home6))
+        # v3.0 起适配器层就按 (message id, 正文) 合并真重复（归档快照重叠），
+        # 所以 raw 可能是 1；契约不变的是去重后只剩 1。
         check("live jsonl same message_id still dedups to 1",
-              so.strip().splitlines()[0].startswith("2 1"),
+              so.strip().splitlines()[0].endswith(" 1"),
               "so=%r se=%r" % (so.strip(), se[:200]))
         check("live jsonl records not flagged uncertain",
               "False" in so and "True" not in so.replace("False", ""),

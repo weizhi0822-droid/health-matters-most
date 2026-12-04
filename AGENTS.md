@@ -84,17 +84,19 @@ python report.py --period week
 
 ## 4.1 默认入口行为（首次运行 / 无参数）
 
-不带任何参数直接跑 `report.py` / `health_matters.py` 时：
+不带任何参数直接跑 `report.py` 时（v3.0 起）：
 
-- **只**做轻量路径清点（`probe.inventory()`）：看目录/库文件存在性、列出
-  OpenClaw agent id 与其他平台的约定路径，**不读正文、不做 SQL COUNT、
-  不 fallback 全平台、不隐式扫描、不出图**。
-- 打印「检测到哪些来源 + 推荐命令（选平台/agent/周期/出图方式）」后退出码 0。
+- **扫描本机所有 AI 工具**（`--platform all`）+ **全部历史**（`--period all`）
+  + 网页版 AI（浏览器历史），生成 `out/selfreport-all.html` + `.json`，
+  并自动用默认浏览器打开（`--no-open` 或 stdout 非 TTY 时只给路径）。
+- 这是本项目的核心用途：用户敲一句 `python report.py` 就该拿到完整报告，
+  **不需要先做清点确认**。不再打印 `[CONFIRM_REQUIRED]`。
 - 显式给了任何选择旗标（`--platform/--agent/--home/--path/--date/--period/
-  --json/--no-image/--doctor/--demo` 等）才视为「已决定」，直接走扫描流程。
-
-要让机器做「用户选择前的清点」而不是「静默全量扫描」，就调
-`probe.inventory()`（或 `python -c "import probe;print(probe.describe_inventory(probe.inventory()))"`）。
+  --sessions/--demo/--doctor`）才按用户指定的口径走；`--json/--out/--compare/
+  --no-browser/--no-open/--raw` 只改输出不改数据范围。
+- 轻量清点（只看路径存在性、不读正文）走 `--doctor`：
+  `python report.py --doctor --json`。
+- `health_matters.py` 无参数行为不变（它有自己的入口协议）。
 
 ## 5. 参数什么时候用（只用这几个就够）
 
@@ -102,9 +104,12 @@ python report.py --period week
 |---|---|
 | `--home <dir>` | 用户明确告诉你 OpenClaw 状态根在哪（不是默认 `~/.openclaw`） |
 | `--path <dir>` | 用户的日志是一个**任意目录**（非 OpenClaw 布局），比如他自己整理的一堆 `.jsonl` |
-| `--platform <name>` | 只想要某一个工具的数据；可选 `openclaw / claude-code / codex / gemini-cli / cursor / generic` |
+| `--platform <name>` | 只想要某一个工具的数据；可选 `openclaw / claude-code / codex / gemini-cli / cursor / generic / antigravity / opencode / cline / roo-code / zcode / devin / deepseek / workbuddy / codebuddy / qoder`，或 `all` 全选 |
 | `--agent <name>` | 只想统计某个 agent（默认 `*` = 全部） |
-| `--period <day\|week\|month\|year>` | 想要的周期；默认 `week` |
+| `--period <day\|week\|month\|year\|all>` | 想要的周期；默认 `week`（无参数运行时按 `all`） |
+| `--no-browser` | 不统计网页版 AI（默认会读浏览器历史里的 AI 站点访问） |
+| `--no-deep-scan` | 关闭盘根**目录名遍历**找 OpenClaw 根（有界、只读目录名、不读无关文件；默认开） |
+| `--no-open` | 写完 HTML 不自动用浏览器打开 |
 | `--date YYYY-MM-DD` | 锚点日期；默认今天 |
 | `--json` | 只想要 stdout JSON，不出 HTML |
 | `--raw` | **显式关闭脱敏**（慎用，见 §4.3） |
@@ -150,7 +155,7 @@ python report.py --period week
 
 | 入口 | 用法 |
 |---|---|
-| `python report.py`（无参数） | 轻量清点本机数据源（不扫描、不出图） |
+| `python report.py`（无参数） | **核心命令**：扫描所有来源 + 全部历史 → HTML + JSON 落到 `out/` 并自动打开 |
 | `python report.py --doctor --json` | 体检：列出找到的数据根 / agent / 行数（只读） |
 | `python report.py --demo` | 用内置演示数据跑一遍，验证装好了（不碰真实数据） |
 | `python report.py [--period X]` | 正式跑：HTML + JSON 落到 `out/` |
@@ -177,10 +182,26 @@ python report.py --period week
 |---|---|
 | 适配器开发协议（新增平台） | `docs/adapter-protocol.md` |
 | 按错误码排障 | `docs/troubleshooting.md` |
-| canonical event identity | `docs/canonical-event-identity.md` |
+| canonical event identity | `docs/dev/canonical-event-identity.md` |
 | 产品/算法细节 | `SPEC.md` |
 | 路线图 | `ROADMAP.md` |
-| 测试证据索引 | `tests/CHECKOUT-IDENTITY.md` |
+| 测试证据索引 | `docs/dev/CHECKOUT-IDENTITY.md` |
+
+## 11. Development（改代码时）
+
+- 测试一律用合成 fixture（`tests/` 内的 runner 自建临时目录），**永远不碰
+  真实用户数据**。跑全部 runner：
+
+  ```bash
+  # bash / git-bash
+  for t in tests/run_*.py; do PYTHONIOENCODING=utf-8 python "$t" || echo "FAIL $t"; done
+  ```
+
+  Windows 控制台非 UTF-8 时务必带 `PYTHONIOENCODING=utf-8`，否则中文断言
+  会乱码。
+
+- 新增/修改适配器前先读 `docs/adapter-protocol.md`；数据结构定义
+  （`source_stats`、excluded 计数等）以 `adapters/discover.py` 为准。
 
 ---
 

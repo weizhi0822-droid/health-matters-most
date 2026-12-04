@@ -1,23 +1,30 @@
 # -*- coding: utf-8 -*-
 """机器探测：自己弄明白「这台机器上的 AI 对话数据在哪」。
 
-设计前提：**默认只查已知平台路径与显式配置位置，不做广域磁盘扫描。**
+设计前提：**探测只查路径存在性与约定布局，不读会话正文。** v3.0 起
+默认加一层**目录名级**的有界深扫（``deep_scan_roots``）：只看目录名
+找 OpenClaw 状态根，不读任何文件内容、不进 symlink/junction、有深度/
+时间/条目上限，``--no-deep-scan`` / ``HEALTH_NO_DEEP_SCAN`` 可关。
 
 老版本的失败模式是：默认只看 ``~/.openclaw``，一旦实例把状态目录
-设到了别处（``OPENCLAW_HOME=C:\\recover`` 之类），它就安静地读到 0 条，
-然后输出一份空报告——看起来「跑成功了」，实际什么都没有。但反过来
-做全盘反查更糟：把 ``C:\\`` 整块盘都扫一遍又慢又越权，还可能在共享
-机上把别人家数据翻出来。
+设到了别处（``OPENCLAW_HOME=C:\\recover``、junction 到外接盘、
+staging 副本之类），它就安静地读到 0 条，然后输出一份空报告——
+看起来「跑成功了」，实际什么都没有。但反过来做全盘反查更糟：
+把 ``C:\\`` 整块盘的文件都翻一遍又慢又越权。所以折中成目录名级
+深扫：``os.scandir`` 枚举目录名，只在命中 ``agents/<name>/sessions``
+或 ``agents/<name>/agent/openclaw-agent.sqlite`` 时才认定一个根。
 
 本模块的策略收口为：
 
 1. 从环境变量拿线索（``OPENCLAW_HOME`` / ``OPENCLAW_STATE_DIR`` / ``OPENCLAW_CONFIG_PATH``）
 2. 从常见已知位置查（``~/.openclaw``、``~``、``$HEALTH_PROBE_ROOTS`` 里
-   显式命名的根）——**不再默认扫盘符根/系统目录**
+   显式命名的根）
 3. 对显式命名的根做**有界**反查（深度、条目数、跳过 symlink/junction），
    找 ``agents/<name>/agent/openclaw-agent.sqlite`` 或
    ``agents/<name>/sessions/*.jsonl``，并把实际覆盖范围写进报告
-4. 对每个候选真的连一次库、数一次行，把「有文件」和「有数据」分开报
+4. 默认做目录名级深扫（``deep_scan_roots``，仅枚举目录名，junction 别名
+   按 realpath 去重，~10s 预算）
+5. 对每个候选真的连一次库、数一次行，把「有文件」和「有数据」分开报
 
 其他框架（Claude Code / Codex / Gemini CLI / Cursor）按各自的约定路径探测。
 
@@ -35,15 +42,22 @@ CN = dt.timezone(dt.timedelta(hours=8))
 
 # 正文表：只有它存在且非空，SQLite 后端才算「真的有数据」
 TRANSCRIPT_TABLE = "session_transcript_fts"
+# 新版 schema：fts 为空时正文在 transcript_events 事件表里
+TRANSCRIPT_TABLE_ALT = "transcript_events"
 
 # 各框架在「home」下的约定位置（相对路径）
 FRAMEWORK_HINTS = {
     "openclaw": [os.path.join("agents", "{agent}", "sessions"),
                  os.path.join("agents", "{agent}", "agent")],
     "claude-code": [".claude/projects"],
-    "codex": [".codex/sessions"],
+    "codex": [".codex"],
     "gemini-cli": [".gemini"],
     "cursor": [".cursor"],
+    "zcode": [".zcode/cli/db"],
+    "deepseek": [".dsh/sessions"],
+    "workbuddy": [".workbuddy/projects"],
+    "codebuddy": [".codebuddy/projects"],
+    "qoder": [".qoder/projects"],
 }
 
 # 反查显式命名根时，最多往下看几层、每层最多枚举多少条目。
@@ -171,6 +185,214 @@ _reverse_lookup.stats = {"scanned_bases": 0, "dirs_listed": 0,
                           "links_skipped": 0, "bounded": True, "bases": []}
 
 
+# ---------------------------------------------------------------- 深扫数据根
+# v3.0 起默认做**目录名级**的有界反查：只看目录名（os.scandir），不读任何
+# 无关文件内容；深度上限、时间预算、跳过名单全部写死，可 --no-deep-scan /
+# HEALTH_NO_DEEP_SCAN 关闭。目标是找到搬到非默认位置的 OpenClaw 状态根
+# （如 C:\recover -> junction、外接盘、staging 目录）。
+
+_DEEP_MAX_DEPTH = 6          # 相对每个基座根的最大下钻层数
+_DEEP_BUDGET = 10.0          # 秒；超时记 truncated=True 并返回已找到的
+_DEEP_MAX_ENTRIES = 2000     # 单目录最多枚举条目
+_DEEP_MAX_DIRS = 300_000     # 全进程最多枚举的目录数（兜底）
+
+# 不进入的目录名（小写比较）：系统/缓存/依赖目录，不可能存 OpenClaw 状态根，
+# 跳过它们既省时间也避免不必要的越权感。
+_DEEP_SKIP_NAMES = {
+    "windows", "program files", "program files (x86)", "programdata",
+    "$recycle.bin", "recycler", "system volume information",
+    "documents and settings", "msocache", "perflogs", "boot", "recovery",
+    "node_modules", ".git", ".svn", ".hg", "__pycache__", ".venv", "venv",
+    "temp", "tmp", "cache", "user data", "system32",
+    # POSIX
+    "proc", "sys", "dev", "run", "usr", "lib", "lib64", "bin", "sbin",
+    "etc", "boot", "snap",
+}
+
+
+def _deep_bases():
+    """深扫基座：Windows 各盘符根；POSIX 为 / + /Volumes|mnt|media/* + home。"""
+    import string
+    bases = []
+    if os.name == "nt":
+        for ch in string.ascii_uppercase:
+            d = "%s:\\" % ch
+            if os.path.isdir(d):
+                bases.append(d)
+    else:
+        for p in ("/", "/Volumes", "/mnt", "/media"):
+            if p == "/":
+                if os.path.isdir(p):
+                    bases.append(p)
+                continue
+            if os.path.isdir(p):
+                try:
+                    for name in sorted(os.listdir(p)):
+                        q = os.path.join(p, name)
+                        if os.path.isdir(q):
+                            bases.append(q)
+                except OSError:
+                    continue
+        h = os.path.expanduser("~")
+        if os.path.isdir(h):
+            bases.append(h)
+    return bases
+
+
+def _entry_is_link(e):
+    """scandir entry 是 symlink 或 junction/reparse point 吗。
+
+    Windows 上 ``is_symlink()`` 对 junction 返回 False（junction 不是
+    symlink），必须用 ``st_file_attributes`` 的 REPARSE_POINT 位才能拦住。
+    """
+    try:
+        if e.is_symlink():
+            return True
+    except OSError:
+        return True
+    try:
+        st = e.stat(follow_symlinks=False)
+        attr = getattr(st, "st_file_attributes", 0)
+        if attr & 0x400:        # FILE_ATTRIBUTE_REPARSE_POINT
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _root_has_data(root):
+    """候选目录里是否真有 OpenClaw 数据形态（只查存在性，不读内容）。
+
+    判据：``<root>/agents/<name>/sessions`` 或
+    ``<root>/agents/<name>/agent/openclaw-agent.sqlite``，
+    两种布局（顶层 ``agents/`` 与 ``.openclaw/agents/``）都算。
+    """
+    for adir in (os.path.join(root, "agents"),
+                 os.path.join(root, ".openclaw", "agents")):
+        if not os.path.isdir(adir):
+            continue
+        try:
+            names = os.listdir(adir)[:200]
+        except OSError:
+            continue
+        for nm in names:
+            d = os.path.join(adir, nm)
+            if os.path.isdir(os.path.join(d, "sessions")):
+                return True
+            if os.path.exists(os.path.join(
+                    d, "agent", "openclaw-agent.sqlite")):
+                return True
+    return False
+
+
+def _deep_candidate(path, names):
+    """walk 中快速判一个目录是否可能是状态根（只看枚举到的目录名）。"""
+    if "agents" in names or "openclaw.json" in names:
+        return _root_has_data(path)
+    if os.path.basename(path.rstrip(os.sep)).lower() == ".openclaw":
+        return _root_has_data(path)
+    return False
+
+
+def deep_scan_roots(time_budget=_DEEP_BUDGET, max_depth=_DEEP_MAX_DEPTH):
+    """有界目录名遍历，找出所有 OpenClaw 状态根。
+
+    只看目录名与存在性（``agents/<name>/sessions`` /
+    ``agents/<name>/agent/openclaw-agent.sqlite``），**不读任何文件内容**；
+    不进入 symlink/junction（但会把链接本身当候选做一次存在性检查——
+    junction 指向的状态根靠 ``realpath`` 去重后与实体路径只留一份）。
+
+    返回去重后的根路径列表（realpath 归一）；覆盖范围与限制写进
+    ``deep_scan_roots.stats``：``{bases, dirs_seen, links_skipped,
+    found, elapsed, truncated, max_depth, bounded}``。
+    """
+    import time
+    t0 = time.monotonic()
+    bases = _deep_bases()
+    found = []
+    seen_rp = set()
+    stats = {"bases": list(bases), "dirs_seen": 0, "links_skipped": 0,
+             "found": found, "elapsed": 0.0, "truncated": False,
+             "max_depth": max_depth, "bounded": True, "ran": True}
+
+    def record(path):
+        try:
+            rp = os.path.realpath(path).lower()
+        except Exception:
+            rp = os.path.abspath(path).lower()
+        if rp in seen_rp:
+            return
+        seen_rp.add(rp)
+        found.append(path)
+
+    from collections import deque
+    for base in bases:
+        if monotonic_exceeded(t0, time_budget):
+            stats["truncated"] = True
+            break
+        queue = deque()
+        queue.append((base, 0))
+        while queue:
+            if stats["dirs_seen"] >= _DEEP_MAX_DIRS or \
+                    monotonic_exceeded(t0, time_budget):
+                stats["truncated"] = True
+                queue.clear()
+                break
+            d, depth = queue.popleft()
+            try:
+                entries = list(os.scandir(d))[:_DEEP_MAX_ENTRIES]
+            except OSError:
+                continue
+            names_lower = {e.name.lower() for e in entries}
+            # 当前目录本身（depth>=1 才有意义，基座根一般不是状态根）
+            if depth >= 1 and _deep_candidate(d, names_lower):
+                record(d)
+            if depth >= max_depth:
+                continue
+            for e in entries:
+                lname = e.name.lower()
+                if lname in _DEEP_SKIP_NAMES:
+                    continue
+                try:
+                    isdir = e.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not isdir:
+                    continue
+                p = e.path
+                if _entry_is_link(e):
+                    stats["links_skipped"] += 1
+                    # 不下钻；但链接本身可能就是状态根（junction → 数据根）
+                    try:
+                        if _root_has_data(p):
+                            record(p)
+                    except OSError:
+                        pass
+                    continue
+                stats["dirs_seen"] += 1
+                queue.append((p, depth + 1))
+        if stats["truncated"]:
+            break
+    stats["elapsed"] = time.monotonic() - t0
+    deep_scan_roots.stats = stats
+    return found
+
+
+def monotonic_exceeded(t0, budget):
+    import time
+    return (time.monotonic() - t0) >= budget
+
+
+deep_scan_roots.stats = {"ran": False}
+
+
+def _deep_scan_enabled(flag=None):
+    """深扫开关：参数优先，其次 ``HEALTH_NO_DEEP_SCAN`` 环境变量。"""
+    if flag is not None:
+        return bool(flag)
+    return not (os.environ.get("HEALTH_NO_DEEP_SCAN") or "").strip()
+
+
 def _depth(path):
     return path.rstrip(os.sep).count(os.sep)
 
@@ -179,7 +401,7 @@ class InvalidPathError(ValueError):
     """用户显式传入的 --home/--path 不存在或不可读。上层捕获后统一 exit=2。"""
 
 
-def roots(explicit=None, strict=False):
+def roots(explicit=None, strict=False, deep_scan=None):
     """返回去重后的 OpenClaw 状态根候选列表（只含真实存在的目录）。
 
     ``explicit`` 非空时**只认它**：用户既然指定了路径，他就是在说「别处
@@ -189,6 +411,9 @@ def roots(explicit=None, strict=False):
     ``strict``：显式参数校验模式（P0-4）。explicit 不存在时不再静默返回 []，
     而是抛 ``InvalidPathError``——「你给的路径不存在」与「探测成功但没数据」
     是两种完全不同的失败，不该混为 exit=1。
+
+    ``deep_scan``：None → 默认启用（可被 HEALTH_NO_DEEP_SCAN 关闭）；
+    False → 跳过深扫（``--no-deep-scan``）。
     """
     if explicit:
         n = _norm(explicit)
@@ -208,12 +433,25 @@ def roots(explicit=None, strict=False):
         os.pathsep) if p]
     cand += _reverse_lookup(extra)
     cand += _common_roots()
+    # v3.0：目录名级深扫数据根（有界，不读文件内容；--no-deep-scan /
+    # HEALTH_NO_DEEP_SCAN 可关）。junction 别名靠 realpath 去重。
+    if _deep_scan_enabled(deep_scan):
+        cand += deep_scan_roots()
 
     out = []
+    seen_rp = set()
     for c in cand:
         n = _norm(c)
-        if n and n not in out:
-            out.append(n)
+        if not n:
+            continue
+        try:
+            rp = os.path.realpath(n).lower()
+        except Exception:
+            rp = n.lower()
+        if rp in seen_rp:
+            continue
+        seen_rp.add(rp)
+        out.append(n)
     return out
 
 
@@ -363,17 +601,21 @@ def count_sqlite(db, since=None):
     except sqlite3.Error:
         return 0, None, None
     try:
-        row = con.execute(
-            'select name from sqlite_master where type="table" and name=?',
-            (TRANSCRIPT_TABLE,)).fetchone()
-        if not row:
-            return 0, None, None
-        n = con.execute('select count(*) from "%s"' % TRANSCRIPT_TABLE).fetchone()[0]
-        if not n:
-            return 0, None, None
-        lo, hi = con.execute(
-            'select min(timestamp), max(timestamp) from "%s"' % TRANSCRIPT_TABLE).fetchone()
-        return int(n), _fmt_ts(lo), _fmt_ts(hi)
+        tables = {r[0] for r in con.execute(
+            'select name from sqlite_master where type="table"')}
+        # 优先旧 fts 表；空/缺则退回新版 transcript_events（created_at ms）
+        for name, tscol in ((TRANSCRIPT_TABLE, "timestamp"),
+                            (TRANSCRIPT_TABLE_ALT, "created_at")):
+            if name not in tables:
+                continue
+            n = con.execute('select count(*) from "%s"' % name).fetchone()[0]
+            if not n:
+                continue
+            lo, hi = con.execute(
+                'select min(%s), max(%s) from "%s"' % (tscol, tscol, name)
+            ).fetchone()
+            return int(n), _fmt_ts(lo), _fmt_ts(hi)
+        return 0, None, None
     except sqlite3.Error:
         return 0, None, None
     finally:
@@ -384,12 +626,23 @@ def count_sqlite(db, since=None):
 
 
 def count_jsonl(folder):
-    """数 sessions 目录下的 jsonl 会话文件与消息行数（粗算）。"""
+    """数 sessions 目录下的会话文件数与消息行数（粗算）。
+
+    v3.0：归档变体（``.jsonl.deleted.*`` / ``.jsonl.reset.*`` / ``cold/*.zst``）
+    也计进**文件数**——真实根里归档才是大头，只数 ``*.jsonl`` 会让
+    ``--doctor`` 把有数据的重灾根显示成 0 文件。行数仍只从明文文件粗算
+    （压缩归档不展开，探测保持只看不解）。
+    """
     if not os.path.isdir(folder):
         return 0, 0
     files = glob.glob(os.path.join(folder, "*.jsonl"))
+    files += [p for p in glob.glob(os.path.join(folder, "*.jsonl.*"))
+              if ".jsonl.deleted." in p or ".jsonl.reset." in p]
+    files += glob.glob(os.path.join(folder, "cold", "*.jsonl.zst"))
     total = 0
     for f in files:
+        if f.endswith((".zst", ".zstd")):
+            continue          # 压缩归档不展开，探测不碰内容
         try:
             with open(f, encoding="utf-8", errors="replace") as fh:
                 total += sum(1 for line in fh if line.strip())
@@ -399,7 +652,7 @@ def count_jsonl(folder):
 
 
 # ---------------------------------------------------------------- 扫描
-def scan(explicit_root=None):
+def scan(explicit_root=None, deep_scan=None):
     """完整扫描，返回结构化清单。
 
     {
@@ -415,7 +668,7 @@ def scan(explicit_root=None):
 
     # strict=True：explicit 不存在时让 InvalidPathError 直接冒上去，
     # 由上层统一转成「您指定的路径不存在：X」+ exit=2。
-    for root in roots(explicit_root, strict=True):
+    for root in roots(explicit_root, strict=True, deep_scan=deep_scan):
         if root in result["roots"]:
             continue
         ags = agents_in(root)
@@ -432,9 +685,9 @@ def scan(explicit_root=None):
             # 对该 agent 枚举所有布局下的数据位置；双布局真正合并：
             # 同名 agent 在两个不同真实目录下各有数据时两边都计入，
             # 按 realpath 去重（junction/软链指向同一份的不重复计）。
-            # 但同一 agent 一旦有任何 sqlite 库命中，jsonl 就不再计——
-            # 两者通常是同一会话的两种后端，双算会翻倍。
-            got_sqlite = False
+            # v3.0：sqlite 与 jsonl **两种后端都列出**——归档会话（deleted/
+            # reset/cold）只在文件里，active 事件只在库里，靠 event_key
+            # 去重而不是二选一。
             for db in sqlite_paths(root, ag):
                 rows, lo, hi = count_sqlite(db)
                 if not rows:
@@ -452,9 +705,6 @@ def scan(explicit_root=None):
                     "root": root, "agent": ag, "kind": "sqlite",
                     "path": db, "rows": rows, "first": lo, "last": hi,
                 })
-                got_sqlite = True
-            if got_sqlite:
-                continue
             for sd in sessions_dirs(root, ag):
                 nf, nl = count_jsonl(sd)
                 if not nf:
@@ -515,6 +765,12 @@ KNOWN_PLATFORM_LABELS = (
     ("opencode", "OpenCode"),
     ("cline", "Cline"),
     ("roo-code", "Roo Code"),
+    ("zcode", "ZCode"),
+    ("devin", "Devin"),
+    ("deepseek", "DeepSeek"),
+    ("workbuddy", "WorkBuddy"),
+    ("codebuddy", "CodeBuddy"),
+    ("qoder", "Qoder"),
 )
 
 
@@ -525,6 +781,18 @@ def _platform_presence(home, plat):
         candidates = [Path(home) / ".local/share/opencode/opencode.db"]
         if os.getenv("XDG_DATA_HOME") and home == os.path.expanduser("~"):
             candidates.append(Path(os.environ["XDG_DATA_HOME"]) / "opencode/opencode.db")
+        return next((str(p) for p in candidates if p.is_file()), None)
+    if plat == "zcode":
+        p = Path(home) / ".zcode" / "cli" / "db" / "db.sqlite"
+        return str(p) if p.is_file() else None
+    if plat == "devin":
+        appdata = os.environ.get("APPDATA") if home == os.path.expanduser("~") else None
+        candidates = ([Path(appdata) / "devin/cli/sessions.db"] if appdata else []) + [
+            Path(home) / ".local/share/devin/cli/sessions.db",
+            Path(home) / ".config/devin/cli/sessions.db",
+            Path(home) / "Library/Application Support/devin/cli/sessions.db",
+            Path(home) / "AppData/Roaming/devin/cli/sessions.db",
+        ]
         return next((str(p) for p in candidates if p.is_file()), None)
     if plat == "antigravity":
         candidates = [Path(home) / ".gemini" / app for app in ("antigravity-cli", "antigravity")]
@@ -542,7 +810,7 @@ def _platform_presence(home, plat):
     return None
 
 
-def inventory(home=None):
+def inventory(home=None, deep_scan=None):
     """轻量清单：本机有哪些数据源（仅路径/元数据存在性）。
 
     返回 ``{"sources":[...], "scanned_roots":[...], "agents":[...]}``：
@@ -555,7 +823,7 @@ def inventory(home=None):
     * ``scanned_roots`` 为实际看过的状态根。
 
     ``home`` 显式给定时只看该状态根；``None`` 时用环境变量与 ``~`` 候选
-    （与 ``roots()`` 同一套已知位置，不递归全盘）。
+    （与 ``roots()`` 同一套已知位置 + 有界深扫，不读文件内容）。
     """
     explicit_home = home
     home = home or os.path.expanduser("~")
@@ -565,34 +833,32 @@ def inventory(home=None):
 
     # OpenClaw：列出每个状态根下的 agent 与其后端形态（文件/库），仅存在性。
     seen_agent_root = set()
-    for root in roots(explicit_home):
+    for root in roots(explicit_home, deep_scan=deep_scan):
         if root in roots_tried:
             continue
         roots_tried.append(root)
         for ag in agents_in(root):
             if ag not in agents:
                 agents.append(ag)
-            kind = None
-            path = None
-            # 只探测存在性：库在 → sqlite 后端；sessions 目录在 → jsonl 后端。
+            # v3.0：两种后端都列出——sqlite 存 active 事件，sessions/
+            # 存归档（deleted/reset/cold），collect 按 event_key 去重。
+            kinds = []
             db = sqlite_path(root, ag)
             if os.path.exists(db):
-                kind, path = "sqlite", db
-            else:
-                sd = sessions_dir(root, ag)
-                if os.path.isdir(sd):
-                    kind, path = "jsonl", sd
-            if not kind:
-                continue
-            key = (os.path.realpath(path).lower(), ag)
-            if key in seen_agent_root:
-                continue
-            seen_agent_root.add(key)
-            sources.append({
-                "platform": "openclaw", "kind": kind,
-                "root": root, "agent": ag, "path": path,
-                "status": "detected",
-            })
+                kinds.append(("sqlite", db))
+            sd = sessions_dir(root, ag)
+            if os.path.isdir(sd):
+                kinds.append(("jsonl", sd))
+            for kind, path in kinds:
+                key = (os.path.realpath(path).lower(), ag)
+                if key in seen_agent_root:
+                    continue
+                seen_agent_root.add(key)
+                sources.append({
+                    "platform": "openclaw", "kind": kind,
+                    "root": root, "agent": ag, "path": path,
+                    "status": "detected",
+                })
 
     # 其他已知平台：约定路径存在 → detected；不存在 → absent（显式标注）。
     detected_platforms = {s["platform"] for s in sources}
@@ -671,7 +937,7 @@ def describe(rep):
     if not oc and not other:
         L.append("✗ 没在这台机器上找到任何可读的 AI 对话数据。")
         L.append("")
-        L.append("我找过这些地方（已知平台路径 + 显式配置位置，不做全盘扫描）：")
+        L.append("我找过这些地方（已知平台路径 + 显式配置位置 + 目录名级深扫，不读文件内容）：")
         for r in roots()[:8]:
             L.append("  - " + r)
         _disc = rep.get("discovery") or {}
@@ -715,8 +981,9 @@ def describe(rep):
     _disc = rep.get("discovery") or {}
     if _disc.get("scanned_bases"):
         L.append("")
-        L.append("（覆盖范围：仅已知平台路径 + 显式命名根；反查 {} 个根、"
-                 "列出 {} 个目录、跳过 {} 个链接，未做全盘扫描。"
+        L.append("（覆盖范围：已知平台路径 + 显式命名根 + 目录名级深扫"
+                 "（仅枚举目录名、不进 symlink/junction、不读文件内容）；"
+                 "反查 {} 个根、列出 {} 个目录、跳过 {} 个链接。"
                  " 若数据在非默认位置请用 --home / --path 指明。".format(
                      _disc.get("scanned_bases", 0),
                      _disc.get("dirs_listed", 0),

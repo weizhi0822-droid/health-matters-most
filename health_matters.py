@@ -23,7 +23,13 @@ CN = dt.timezone(dt.timedelta(hours=8))
 
 # 已支持的平台名白名单（health_matters/report 共用，P0-5）
 KNOWN_PLATFORMS = ("auto", "all", "openclaw", "claude-code", "codex",
-                   "gemini-cli", "cursor", "generic", "antigravity", "opencode", "cline", "roo-code")
+                   "gemini-cli", "cursor", "generic", "antigravity", "opencode",
+                   "cline", "roo-code", "zcode", "devin", "deepseek",
+                   "workbuddy", "codebuddy", "qoder")
+
+# 粘贴的大块文本（日志/代码/报错）不该按「人敲的字」计价：
+# 单条人类消息计入 敲字/token 的字符数封顶 4000，原值另存 chars_raw/tokens_raw。
+HUMAN_MSG_CHAR_CAP = 4000
 
 # ---------------- 可移植：不绑定任何机器的绝对路径 ----------------
 def default_home():
@@ -100,7 +106,8 @@ THEMES = {
                  "a1": (255, 140, 90), "a2": (220, 80, 110),  "card": (255, 255, 255), "note": (255, 228, 214)},
 }
 
-PERIOD_CN = {"day": "本日", "week": "本周", "month": "本月", "year": "年度"}
+PERIOD_CN = {"day": "本日", "week": "本周", "month": "本月", "year": "年度",
+             "all": "全部"}
 GRADE_LABEL = {"day": "本日健康评级", "week": "本周健康评级",
                "month": "本月健康评级", "year": "年度健康评级"}
 
@@ -268,7 +275,8 @@ def _terms_block(events):
     return terms, a
 
 
-def collect_recs(agent, platforms, sessions, home, start, end, paths=None):
+def collect_recs(agent, platforms, sessions, home, start, end, paths=None,
+                 progress=None, deep_scan=None):
     """按平台选择记录来源，返回窗口内的 [Rec]（保留 platform 字段）。"""
     sel_raw = (platforms or "auto").strip()
 
@@ -282,7 +290,7 @@ def collect_recs(agent, platforms, sessions, home, start, end, paths=None):
     if sel_raw in ("auto", ""):
         try:
             from adapters import discover as _discover
-            found = _discover(home, paths=paths)
+            found = _discover(home, paths=paths, deep_scan=deep_scan)
         except Exception:
             found = []
         if not found:
@@ -296,7 +304,8 @@ def collect_recs(agent, platforms, sessions, home, start, end, paths=None):
     sel = None if sel_raw == "all" else {x.strip() for x in sel_raw.split(",") if x.strip()}
     # start/end 一并传下去：SQLite 适配器把它下推成 WHERE，少扫少攒；
     # collect 内部累加前还会再过滤一次，数值口径不变。
-    recs = collect(sel, home, agent, paths=paths, start=start, end=end)
+    recs = collect(sel, home, agent, paths=paths, start=start, end=end,
+                   progress=progress, deep_scan=deep_scan)
     return [r for r in recs if start <= r.ts.date() <= end]
 
 
@@ -332,7 +341,7 @@ def breakdown_stats(recs):
         slot = by_platform.setdefault(r.platform or "unknown",
                                       {"messages": 0, "tokens": 0})
         slot["messages"] += 1
-        slot["tokens"] += est_tokens(r.text or "")
+        slot["tokens"] += est_tokens((r.text or "")[:HUMAN_MSG_CHAR_CAP])
 
     by_hour = [0] * 24
     late = 0
@@ -389,8 +398,10 @@ def compute_window(events, gap_min=15, think_gap_min=10):
     if not human:
         return None
     times = [t for t, _ in human]
-    chars = sum(len(c) for _, c in human)
-    tokens = sum(est_tokens(c) for _, c in human)
+    chars_raw = sum(len(c) for _, c in human)
+    chars = sum(min(len(c), HUMAN_MSG_CHAR_CAP) for _, c in human)
+    tokens_raw = sum(est_tokens(c) for _, c in human)
+    tokens = sum(est_tokens(c[:HUMAN_MSG_CHAR_CAP]) for _, c in human)
     blocks = _streaks(times, gap_min)
     longest = max(blocks, key=lambda b: b[-1] - b[0])
     # 活跃时长（去空窗）：各「连续工作块」跨度之和；块间 > gap_min 的空窗不计
@@ -408,7 +419,10 @@ def compute_window(events, gap_min=15, think_gap_min=10):
     return {
         "count": len(human),
         "chars": chars,
+        "chars_raw": chars_raw,
         "tokens": tokens,
+        "tokens_raw": tokens_raw,
+        "char_cap": HUMAN_MSG_CHAR_CAP,
         "first": first,
         "last": last,
         "span_min": (last - first).total_seconds() / 60,
@@ -619,7 +633,12 @@ def render_card(model, out_path, cjk_path, lat_path, theme="warm"):
 
 # ---------------- 周期 / 模型 ----------------
 def resolve_range(period, anchor):
-    if period == "day":
+    if period == "all":
+        # 全历史：不绑 anchor，取一个能包住所有本地日志的区间
+        start, end = dt.date(2000, 1, 1), dt.date(2100, 12, 31)
+        label = "all"
+        line = "全部历史 · 人类消耗总报告"
+    elif period == "day":
         start = end = anchor
         label = anchor.strftime("%Y-%m-%d")
         line = f"{anchor.strftime('%Y.%m.%d')} · 本日人类消耗报告"

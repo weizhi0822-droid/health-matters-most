@@ -36,6 +36,17 @@ THEMES = ("auto", "warm", "midnight", "starlight", "morandi", "cyber",
           "forest", "matcha", "sunset", "peach", "lavender")
 STYLES = ("auto",) + tuple("ABCDEFGH")
 
+# 平台 id → 卡片徽章上给人看的名字（与 adapters.discover.PLATFORM_LABELS 同口径，
+# 这里独立一份避免 import 链把 sqlite 适配器拉进纯渲染路径）
+PLATFORM_BADGE_LABELS = {
+    "openclaw": "OpenClaw", "claude-code": "Claude Code", "codex": "Codex CLI",
+    "gemini-cli": "Gemini CLI", "cursor": "Cursor", "generic": "自定义目录",
+    "antigravity": "Antigravity", "opencode": "OpenCode", "cline": "Cline",
+    "roo-code": "Roo Code", "zcode": "ZCode", "devin": "Devin",
+    "deepseek": "DeepSeek", "workbuddy": "WorkBuddy",
+    "codebuddy": "CodeBuddy", "qoder": "Qoder",
+}
+
 
 def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize either health_matters.py --json (nested `human.*`) or flat report JSON.
@@ -166,7 +177,7 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
                 msgs = tok
             if tok > 0:
                 agents.append({
-                    "name": pname,
+                    "name": PLATFORM_BADGE_LABELS.get(pname, pname),
                     "human_tokens": tok,
                     "messages": msgs,
                     "share_pct": round((tok / total_p) * 100.0, 1),

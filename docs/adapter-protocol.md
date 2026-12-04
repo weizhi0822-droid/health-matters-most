@@ -80,7 +80,7 @@ stdout / json-out / HTML），适配器只管**不丢字段**、**不提前截�
 ## 4. `event_key` / canonical namespace 白名单
 
 跨后端 / 跨适配器的「同一事件合并」只允许走**显式 canonical identity**。
-设计契约（详见 `docs/canonical-event-identity.md`）：
+设计契约（详见 `docs/dev/canonical-event-identity.md`）：
 
 - **白名单**在 `adapters/discover.py::CANONICAL_NAMESPACES`，进程内元组。
 - 已注册种子：`openclaw:` / `openclaw-traj:`。
@@ -120,7 +120,7 @@ stdout / json-out / HTML），适配器只管**不丢字段**、**不提前截�
 
 ## 5. 去重契约（`_dedup` 实际会怎么对待你的记录）
 
-按可信度分三档（详见 `docs/canonical-event-identity.md`）：
+按可信度分三档（详见 `docs/dev/canonical-event-identity.md`）：
 
 | 档 | 触发条件 | dedup 行为 |
 |---|---|---|
@@ -178,4 +178,12 @@ stdout / json-out / HTML），适配器只管**不丢字段**、**不提前截�
   `_event_key_allowed`；
 - `adapters/generic_jsonl.py`：兜底 `--path` 目录，宽容解析多种 JSONL 形态；
 - `adapters/claude_code.py` / `codex.py` / `gemini_cli.py` / `cursor.py`：
-  各平台源字段 → `Rec` 的真实映射样例。
+  各平台源字段 → `Rec` 的真实映射样例；
+- `adapters/devin.py`（sqlite 主链过滤：只算人类输入，排除 subagent/tool）/
+  `deepseek.py`（zstd JSONL + `source.kind=user`）/ `workbuddy.py`
+  （system-reminder/compaction 剥离，`codebuddy` 共用）/ `qoder.py`
+  （`origin.kind=="human"` 白名单）/ `zcode.py`（opencode 旧 schema 子类）/
+  `antigravity.py`（brain transcript + FTS 兜底，粗粒度时间戳）/
+  `opencode.py`（新旧 schema 共存）：v3.0 新增/重写适配器的规范实现；
+- `adapters/web_ai.py`：非消息型来源（浏览器历史访问统计，独立 `web_ai`
+  块，不进消息指标）的扩展点。

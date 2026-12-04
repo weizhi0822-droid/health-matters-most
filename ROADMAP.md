@@ -68,6 +68,31 @@
 - [x] 报告可导出为长图（`shoot.py`，2 倍图，自动裁底）
 - [x] 多周对比（`--compare`，与上两个周期比趋势）
 
+### v3.0 全机扫描 + 一键报告 ★ 用户点名（`python report.py` 无参数）
+
+> 一句话 `python report.py` 扫描本机**所有** AI 工具 + 全部历史 → 一份完整
+> HTML 自省报告，自动打开。不再先做清点确认、不再 `[CONFIRM_REQUIRED]`。
+
+- [x] **无参数 = 全量**：`--platform all` + `--period all` + 网页版 AI →
+  `out/selfreport-all.{html,json}` + `webbrowser.open`（`--no-open`/非 TTY 跳过）
+- [x] 轻量清点保留为 `--doctor`；显式 `--platform/--period` 继续按指定口径跑
+- [x] **新适配器**：Devin（sessions.db 主链，只算人类输入）/ DeepSeek（zstd JSONL）/
+  WorkBuddy+CodeBuddy（system-reminder/compaction 剥离）/ Qoder（origin.kind=human）/
+  ZCode（opencode 旧 schema 复用）
+- [x] **修复 schema drift**：OpenClaw `transcript_events`+zstd、OpenCode
+  `session_message` 新 schema、Gemini CLI `logs.json`、Antigravity
+  brain `transcript*.jsonl`+`conversations_fts`、Codex `threads.rollout_path`、
+  Claude Code sdk/temp-dir 排除
+- [x] **`collect()` 隔离**：每适配器独立 1M/16M 限额，截断不停其他；in-range
+  计数；`source_stats` 逐源状态（ok/empty/absent/error/excluded）
+- [x] **数据来源总览**：每工具读了多少、时间范围、未装/无数据/无法读取原因、
+  已检测但不支持（Windsurf protobuf、Grok CLI 无时间戳、Claude Desktop 云端）
+- [x] **网页版 AI**：浏览器历史只读 host+visit_time（复制-读-删），站点表可扩展；
+  访问≠指令，独立块不进消息指标；`--no-browser` 关闭
+- [x] 粘贴 blob 上限：单条人类消息计 4000 字符上限（`chars_raw` 保留原值）
+- [x] 报告新节：数据来源总览 / 网页版 AI / 平台拆分 / 抄字口径说明；
+  stderr 逐源进度
+
 ## 设计约束（铁律）
 
 0. **AI 自己选生图模型**：不问用户，按 `promptkit.py --rank` 的能力评分自己挑，

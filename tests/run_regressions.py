@@ -335,7 +335,7 @@ def main():
             "    def iter_records(self):\n"
             "        raise RuntimeError('boom')\n"
             "        yield\n"
-            "D.known_adapters=lambda h=None,a='main',paths=None:[Boom()]\n"
+            "D.known_adapters=lambda h=None,a='main',paths=None,**_kw:[Boom()]\n"
             "recs=collect({'openclaw'})\n"
             "print(len(recs), collect.errors)" % ROOT])
         check("adapter exception -> collect.errors populated",

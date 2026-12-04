@@ -3,19 +3,23 @@
 只读 [`AGENTS.md`](AGENTS.md) 是完整协议。下面 3 条命令覆盖 95% 请求。
 
 ```bash
-# ⓪ 首次运行/无参数：轻量清点本机有哪些数据源（不读正文、不出图）
+# ⓪ 默认入口/无参数（v3.0）：全机扫描所有 AI 工具 + 全部历史 →
+#    HTML + JSON 落到 out/ 并自动打开（这是主命令，不需要先做清点）
 python report.py
 
-# ① 体检：本机有什么数据（只读，输出 JSON，exit=0 找到 / exit=1 没找到）
+# ① 体检：本机有什么数据（只读、不读正文，exit=0 找到 / exit=1 没找到）
 python report.py --doctor --json
 
-# ② 出报告：显式选择来源+周期，HTML + JSON 落到 out/
+# ② 指定口径出报告：显式选择来源+周期
 python report.py --platform openclaw --agent main --period week --json
 
 # ③ 唯一需要问用户的事：上面第①步 exit=1 时，
 #    问「你的会话日志在哪个目录？」拿到答案后
 python report.py --path <用户给的目录>
 ```
+
+其它常用：`--period week|month|year|all`、`--no-browser`（不读浏览器历史）、
+`--no-open`（不自动开报告）、`--demo`（演示数据，不碰真实日志）。
 
 **四条铁律**（违反就会被拒）：
 

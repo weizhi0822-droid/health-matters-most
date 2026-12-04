@@ -2,14 +2,14 @@
   "schema": "health-matters-most/agent-manifest@1",
   "name": "health-matters-most",
   "display_name": "健康最重要 · Health Matters Most",
-  "version": "2.4.2",
+  "version": "3.0.0",
   "summary_zh": "统计人被 AI 消耗了多少时间和注意力；从本机 AI 工具的会话记录离线生成单文件 HTML 自省报告。",
   "homepage_docs": {
     "agent_protocol": "AGENTS.md",
     "quickstart_for_agents": "README.agent.md",
     "adapter_protocol": "docs/adapter-protocol.md",
     "troubleshooting": "docs/troubleshooting.md",
-    "canonical_event_identity": "docs/canonical-event-identity.md",
+    "canonical_event_identity": "docs/dev/canonical-event-identity.md",
     "human_readme": "README.md",
     "spec": "SPEC.md",
     "roadmap": "ROADMAP.md"
@@ -43,7 +43,14 @@
     "agent": "*",
     "period": "week",
     "platform": "auto",
-    "out_dir": "out"
+    "browser_history": true,
+    "out_dir": "out",
+    "no_args_defaults": {
+      "period": "all",
+      "platform": "all",
+      "browser_history": true,
+      "write_and_open_html": true
+    }
   },
   "privacy": {
     "default_masked": true,
@@ -61,10 +68,18 @@
     "never_upload_quotes": true
   },
   "entrypoints": {
-    "inventory": {
+    "default_report": {
       "command": ["python", "report.py"],
-      "also": ["python", "-c", "import probe; print(probe.describe_inventory(probe.inventory()))"],
-      "description_zh": "默认入口（无参数）：轻量清点本机有哪些数据源（OpenClaw agent id、其他平台约定路径）。只查路径/元数据存在性，不读正文、不做 SQL COUNT、不 fallback 全平台、不出图；打印推荐命令后 exit=0。显式 --platform/--agent/--home/--path/--period 等旗标才视为已选择、进入真实扫描。",
+      "description_zh": "默认入口（无参数，v3.0 起）：扫描本机全部 AI 工具（含浏览器历史里的网页版 AI）+ 全部历史，写 out/selfreport-all.html + .json 并自动用默认浏览器打开（--no-open 或非 TTY 时只给路径）。不再做轻量清点、不再有 CONFIRM_REQUIRED 门禁。轻量清点改用 --doctor。",
+      "read_only": true,
+      "writes_artifacts": true,
+      "writes": ["out/selfreport-all.html", "out/selfreport-all.json"],
+      "exit_codes": {"0": "成功", "2": "参数错 / 无数据"}
+    },
+    "inventory": {
+      "command": ["python", "-c", "import probe; print(probe.describe_inventory(probe.inventory()))"],
+      "also": ["python", "report.py", "--doctor"],
+      "description_zh": "轻量清点本机有哪些数据源。只查路径/元数据存在性，不读正文、不做 SQL COUNT、不出图。",
       "read_only": true,
       "reads_bodies": false,
       "exit_codes": {"0": "清点完成（含未检测到的情况）"}
@@ -140,7 +155,8 @@
     }
   },
   "adapters": {
-    "list": ["openclaw", "claude-code", "codex", "gemini-cli", "cursor", "generic"],
+    "list": ["openclaw", "claude-code", "codex", "gemini-cli", "cursor", "generic", "antigravity", "opencode", "cline", "roo-code", "zcode", "devin", "deepseek", "workbuddy", "codebuddy", "qoder"],
+    "web_ai_note": "浏览器历史（Chrome/Edge/Brave/Chromium/Firefox）里的 AI 站点访问单独统计为 web_ai 块，不进消息指标；--no-browser 关闭",
     "protocol_doc": "docs/adapter-protocol.md",
     "canonical_namespaces_seed": ["openclaw:", "openclaw-traj:"],
     "registry_api": [
@@ -154,7 +170,12 @@
     "OPENCLAW_HOME",
     "OPENCLAW_STATE_DIR",
     "OPENCLAW_CONFIG_PATH",
-    "HEALTH_CHAT_PATHS"
+    "HEALTH_CHAT_PATHS",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_DATA_HOME",
+    "HEALTH_FONT",
+    "HEALTH_FONT_LAT"
   ],
   "env_vars_written": [],
   "output_files_glob": [
@@ -185,6 +206,6 @@
     "未登记的 canonical namespace 前缀注册到生产代码",
     "把真实 API key / token / open_id 写进代码、注释、commit",
     "未经用户确认自动调用外部生图 API（--render-mode ask 未决时不得生图）",
-    "对默认入口做全盘/盘符级扫描（探测仅限已知平台路径与显式命名根，有界遍历跳过软链）"
+    "读取与本机 AI 会话无关的文件内容或做无界遍历（探测仅限已知平台路径、显式命名根，外加 OpenClaw 的有界目录名遍历：每盘根约 6 层、跳过系统目录与软链、只读目录名不读文件，--no-deep-scan 可关闭）"
   ]
 }

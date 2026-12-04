@@ -32,4 +32,6 @@ dist/
 dump_*.py
 ghp_val.txt
 tracked.txt
+oc_out.json
+oc_stderr.txt
 

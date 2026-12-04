@@ -62,15 +62,15 @@ syntax error，但语义错误；紧跟着的 `"basic_no_field"` key 在 phase2e
 | 字段 | 修复前 | 修复后 | 真实规范 |
 |---|---|---|---|
 | `aws_akia` | `AKIAIO...MPLE` | `AKIAI...PLE` | 20 chars, AKIA+16 upper/digit |
-| `aws_asia` | `ASIAIO...MPLE` | `ASIAIOSFODNN7EXAMPLE` | 20 chars, ASIA+16 |
+| `aws_asia` | `ASIAIO...MPLE` | `ASIAIO...EXAMPLE` | 20 chars, ASIA+16 |
 | `gh_ghp` | `ghp_12...GHIJ` | `ghp_a...789` | 40 chars (4+36) |
 | `gh_gho` | `gho_12...GHIJ` | `gho_a...789` | 40 chars |
 | `gh_ghu` | — | `ghu_a...789` | 新增 |
 | `gh_ghs` | `ghs_12...GHIJ` | `ghs_a...789` | 40 chars |
 | `gh_ghr` | `ghr_12...GHIJ` | `ghr_a...789` | 40 chars |
-| `gl_glpat` | `glpat-1234567890abcdefg` (17) | `glpat...hij` (20) | glpat-+20 = 26 |
+| `gl_glpat` | `glpat-12345...abcdefg` (17) | `glpat...hij` (20) | glpat-+20 = 26 |
 | `npm` | `npm_ab...90ab` | `npm_a...789` | npm_+36 = 40 |
-| `pypi` | `pypi-A...<截断>` | `pypi-AgEIcHlwaS5vcmcCJDEyMzQ1Njc4OTAtYWJjZC1lZmdo...` (168) | pypi-+base64-ish |
+| `pypi` | `pypi-A...<截断>` | `pypi-AgEIcH...` (168) | pypi-+base64-ish |
 | `slack_xoxb` | `xoxb-1...ghij` | `xoxb-...tUv` | xoxb-N-N-tok |
 | `slack_xoxp` | `xoxp-1...ghij` | `xoxp-...tUv` | 同上 |
 | `slack_xoxa` | — | `xoxa-...tUv` | 新增 |

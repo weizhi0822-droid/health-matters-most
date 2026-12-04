@@ -176,7 +176,7 @@ def main():
             "    def iter_records(self):\n"
             "        raise RuntimeError('kaput')\n"
             "        yield\n"
-            "D.known_adapters=lambda h=None,a='main',paths=None:[A(),Boom()]\n"
+            "D.known_adapters=lambda h=None,a='main',paths=None,**_kw:[A(),Boom()]\n"
             "recs=D.collect()\n"
             "print(len(recs), len(D._dedup.conflicts), len(D.collect.errors))\n"
             "print(D._dedup.conflicts[0].get('reason') if D._dedup.conflicts else '-')"))
@@ -250,7 +250,7 @@ def main():
         rc, so, se = run(py(
             "import adapters.discover\n"
             "D=sys.modules['adapters.discover']\n"
-            "D.known_adapters=lambda h=None,a='main',paths=None:[]\n"
+            "D.known_adapters=lambda h=None,a='main',paths=None,**_kw:[]\n"
             "recs=D.collect()\n"
             "print(len(recs), D._dedup.conflicts == [], D.collect.errors == [])"))
         check("empty collect returns empty lists not crash",

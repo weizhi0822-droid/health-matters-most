@@ -18,6 +18,22 @@ B 的正文在 ``session_transcript_fts`` 表里，字段极简且扁平：
 只在会话量较大的实例上才启用（小实例可能只建了记忆索引表，没有正文表），
 所以 ``available()`` 必须**真的去查表**，不能只看文件在不在。
 
+新版 schema（``transcript_events`` 表，v3.0 起**优先于 fts**）：
+
+    session_id | seq | event_json | created_at(ms) | event_zstd | message_role | ...
+
+``event_json`` 是 pi 风格事件（``{"type":"session" ...}`` /
+``{"type":"message","id":"<uuid>",...,"message":{"role":..,"content":..}}`` /
+``{"type":"custom_message",...}``），可能为 NULL——此时正文在
+``event_zstd``（zstd 压缩的同一 JSON）。``custom_message``
+（如 run-failed-before-reply）既不是人也不是 AI 的消息，跳过。
+
+``transcript_events`` 是 fts 的**源表**：实测它覆盖的历史区间比
+fts 索引更全（事件数 ≫ fts 行数），所以两表都有行时优先走 events
+后端；fts 只在 events 缺失/为空时兜底。pi 事件顶层 ``id`` 与
+fts.message_id 同 uuid——``event_key=openclaw:<agent>:<id>`` 与文件
+后端共享命名空间，同一事件跨后端/跨根副本可读多遍仍只计一次。
+
 机器触发的会话（cron / heartbeat）通过 ``session_windows`` 表里的
 session_key 剔除，否则会把「被 AI 拽住多久」算歪。
 """
@@ -27,10 +43,12 @@ import os
 import sqlite3
 
 from .base import (Adapter, CN, Rec, agent_base, agents_dirs, clean_text,
-                   home_dir, in_range, is_system, open_sqlite_ro, parse_ts)
+                   home_dir, in_range, is_system, open_sqlite_ro, parse_ts,
+                   texts_of)
 
 # 正文表必须存在且非空，才算这个后端可用
 _TRANSCRIPT_TABLE = "session_transcript_fts"
+_EVENTS_TABLE = "transcript_events"
 
 _MACHINE_MARKS = (":cron:", ":heartbeat:", ":schedule:", ":timer:")
 
@@ -126,14 +144,35 @@ class OpenClawSqliteAdapter(Adapter):
         """
         return open_sqlite_ro(self.db_path, timeout=5)
 
-    def _has_table(self, con):
+    def _has_table(self, con, name=None):
         try:
             r = con.execute(
                 "select name from sqlite_master where type='table' and name=?",
-                (_TRANSCRIPT_TABLE,)).fetchone()
+                (name or _TRANSCRIPT_TABLE,)).fetchone()
         except sqlite3.Error:
             return False
         return bool(r)
+
+    @staticmethod
+    def _table_has_rows(con, name):
+        try:
+            n = con.execute('select 1 from "%s" limit 1' % name).fetchone()
+        except sqlite3.Error:
+            return False
+        return bool(n)
+
+    def _backend(self, con):
+        """当前库走哪套正文后端：'events' | 'fts' | None。
+
+        v3.0 起 events 优先：``transcript_events`` 是 fts 的源表，覆盖
+        区间通常更全（fts 只是消息体的检索索引）。
+        """
+        if self._has_table(con, _EVENTS_TABLE) and \
+                self._table_has_rows(con, _EVENTS_TABLE):
+            return "events"
+        if self._has_table(con) and self._table_has_rows(con, _TRANSCRIPT_TABLE):
+            return "fts"
+        return None
 
     def available(self):
         if not os.path.exists(self.db_path):
@@ -141,11 +180,7 @@ class OpenClawSqliteAdapter(Adapter):
         try:
             with self._connect() as con:
                 try:
-                    if not self._has_table(con):
-                        return False
-                    n = con.execute('select 1 from "%s" limit 1'
-                                    % _TRANSCRIPT_TABLE).fetchone()
-                    return bool(n)
+                    return self._backend(con) is not None
                 except sqlite3.Error:
                     return False
         except sqlite3.Error:
@@ -175,9 +210,112 @@ class OpenClawSqliteAdapter(Adapter):
         # 阶段4e（Gemini must-fix-2）：open_sqlite_ro 上下文管理器
         try:
             with self._connect() as con:
-                yield from self._iter_records_con(con)
+                backend = self._backend(con)
+                if backend == "events":
+                    yield from self._iter_events_con(con)
+                else:
+                    yield from self._iter_records_con(con)
         except sqlite3.Error:
             return
+
+    # ---------------------------------------------------------------- 新 schema
+    @staticmethod
+    def _decode_event(event_json, event_zstd):
+        """``event_json`` 文本优先；NULL 时解 zstd blob。失败返回 None。"""
+        raw = event_json
+        if raw is None and event_zstd:
+            try:
+                import zstandard
+                dctx = zstandard.ZstdDecompressor()
+                try:
+                    raw = dctx.decompress(
+                        event_zstd,
+                        max_output_size=64 * 1024 * 1024)
+                except Exception:
+                    # 帧头未带解压大小时走流式读
+                    raw = dctx.stream_reader(bytes(event_zstd)).read(
+                        64 * 1024 * 1024)
+                raw = raw.decode("utf-8", "replace") \
+                    if isinstance(raw, (bytes, bytearray)) else None
+            except Exception:
+                return None
+        if not raw:
+            return None
+        try:
+            o = json.loads(raw)
+        except ValueError:
+            return None
+        return o if isinstance(o, dict) else None
+
+    def _iter_events_con(self, con):
+        """新 schema：``transcript_events`` 事件流（zstd blob 兜底）。"""
+        machine = self._machine_sessions(con)
+        lo_ms, hi_ms = self._ts_bounds_ms()
+        where = ""
+        params = []
+        guard = ("typeof(created_at) not in ('integer','real') or "
+               "created_at <= 1e11 or created_at > 1e14 or ")
+        if lo_ms is not None:
+            where += " where (%screated_at >= ?)" % guard
+            params.append(lo_ms)
+        if hi_ms is not None:
+            where += (" and" if where else " where") + \
+                " (%screated_at < ?)" % guard
+            params.append(hi_ms)
+        cur = con.execute(
+            'select session_id, seq, event_json, created_at, event_zstd, '
+            'message_role from "%s"%s order by created_at, seq'
+            % (_EVENTS_TABLE, where), params)
+        for sid, seq, event_json, created_at, event_zstd, mrole in cur:
+            # 快速跳过：message_role 已被分类为非人非 AI 的行（toolResult
+            # 等占大头）不解 JSON / 不碰 zstd；NULL 的角色未分类，必须
+            # 解开看 type（实测约有三成 zstd NULL 行是 message）。
+            if mrole not in (None, "user", "assistant"):
+                continue
+            if event_json is not None and '"type":"message"' not in \
+                    event_json and '"type": "message"' not in event_json:
+                continue
+            if sid in machine:
+                self.stats["skipped_machine"] += 1
+                continue
+            t = parse_ts(created_at)
+            if t is None:
+                continue
+            o = self._decode_event(event_json, event_zstd)
+            if o is None:
+                continue
+            etype = o.get("type")
+            # session 头 / custom_message（run-failed-before-reply 等）/
+            # 其它非消息事件都不算人或 AI 的发言
+            if etype != "message":
+                continue
+            m = o.get("message") or {}
+            role = m.get("role") or mrole
+            if role not in ("user", "assistant"):
+                continue
+            body = clean_text(texts_of(m.get("content")))
+            if not body:
+                continue
+            if role == "user" and is_system(body):
+                continue
+            if not in_range(t, *self._date_range):
+                self.stats["sql_filtered"] += 1
+                continue
+            self.stats["rows"] += 1
+            # pi 事件顶层 ``id`` 就是 canonical 事件 uuid（= fts.message_id、
+            # = 文件归档里的同一事件 id）。没有它 event_key 会失配，
+            # 同一事件在 sqlite 与 jsonl 两边各算一遍。
+            mid = (m.get("id") or m.get("messageId") or o.get("id")
+                   or o.get("message_id") or o.get("uuid"))
+            yield Rec(t, role, body, self.platform,
+                      source_id=str(mid) if mid else
+                      ("%s:%s" % (sid, seq)),
+                      source=self.db_path,
+                      seq=seq,
+                      event_key=("openclaw:%s:%s" % (self.agent, mid))
+                      if mid else None,
+                      agent_id=self.agent,
+                      session_id=str(sid) if sid else None)
 
     def _iter_records_con(self, con):
         try:

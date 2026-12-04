@@ -1,25 +1,31 @@
 # -*- coding: utf-8 -*-
 """OpenClaw 适配器。
 
-OpenClaw 的会话数据在磁盘上有三种形态，同一个会话可能同时存在多份：
+OpenClaw 的会话数据在磁盘上有多种形态，同一个会话可能同时存在多份：
 
-1. ``<id>.jsonl``                  —— 活会话（type=message 逐条）
-2. ``<id>.trajectory.jsonl``       —— 轨迹日志（prompt.submitted / model.completed）
-3. ``<id>.jsonl.deleted.<ts>.zst`` —— 清理后压缩归档
+1. ``<id>.jsonl``                        —— 活会话（type=message 逐条）
+2. ``<id>.trajectory.jsonl``             —— 轨迹日志（prompt.submitted / model.completed）
+3. ``<id>.jsonl.deleted.<ts>.<gen>.zst`` —— 清理后压缩归档（.zst 可缺省成明文）
+4. ``<id>.jsonl.reset.<ts>``             —— 重置快照（明文 JSONL）
+5. ``<iso>_<id>.jsonl.deleted.<ts>``     —— 带时间戳前缀的归档（明文或 .zst）
+6. ``cold/<sha256>.jsonl.zst``           —— 冷归档：序列化的 transcript_events
+   行（``{"kind":"header","sessionId":..}`` + ``{"kind":"event","row":{...,
+   "event_json":"<转义 JSON>"}}``）
 
-过去的实现只读第 1 种、并且**显式跳过**第 2 种，导致「会话被清理过」的机器上
-一份数据都读不到（现象是报告全空）。实际上轨迹日志才是最完整的那份：
-它记录了每一次提问原文、每一段回复全文和 token 用量。
+归档（deleted / reset / cold）是**按生成快照**存的：同一会话反复清理会
+留多份，相邻快照大量重叠，但每份也可能独有更早的历史。所以读取策略是
+**全部读、按事件 id 去重**（``event_key = openclaw:<agent>:<message id>``），
+而不是旧实现的「同一会话只取一个源」——那会直接丢掉整段归档历史。
 
-本适配器的取数规则：
-
-* **同一会话只取一个源**，优先级 live > trajectory > zst，避免重复计数。
-* **剔除 cron / heartbeat 等机器触发的 run**：那不是人敲的字，算进去会把
-  「被 AI 拽住多久」彻底算歪（这类 run 在某些机器上占七成以上）。
-* zst 归档需要本机有 ``zstd`` 命令或 Python ``zstandard`` 包；没有就静默跳过，
-  只影响更早的历史，不影响当前数据。
+* **剔除 cron / heartbeat 等机器触发的 run**：那不是人敲的字。
+* 跨根副本去重：同名同大小的归档文件（deleted 文件名含随机 generation、
+  cold 文件名即内容 sha256）在本进程内只解一次（``_SEEN_BLOBS``）。
+* zst 归档需要本机有 ``zstd`` 命令或 Python ``zstandard`` 包；没有就静默跳过。
+* 无原生 id 的消息用 ``openclaw:<agent>:auto:<sid>:<ts>:<hash>`` 当事件键，
+  保证副本根下同一事件仍可合并，并打 ``identity_uncertain``。
 """
 import glob
+import hashlib
 import json
 import os
 import re
@@ -27,13 +33,30 @@ import shutil
 import subprocess
 
 from .base import (Adapter, Rec, agent_base, agent_bases, agents_dirs,
-                   home_dir, is_system, parse_ts, read_lines)
+                   clean_text, home_dir, is_system, parse_ts, read_lines)
 
 
 # 机器触发的 run 不算人的消耗
 _MACHINE_TRIGGERS = {"cron", "heartbeat", "schedule", "timer", "webhook"}
 
-_ZST_RE = re.compile(r"^(?P<sid>[0-9a-fA-F-]{36})\.jsonl\.deleted\..*\.zst$")
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+# 跨适配器实例（跨状态根）的归档内容去重：同名同大小的归档按内容视为同一份。
+# deleted 归档文件名含会话 uuid + 时间戳 + 随机 generation，cold 文件名就是
+# 内容 sha256——同名同大小即同一快照，副本根下跳过整文件解压。
+_SEEN_BLOBS = set()
+
+
+def _sid_of(path):
+    """从文件名提取 session id：uuid 优先，否则取 ``.jsonl`` 前的词干。"""
+    base = os.path.basename(path)
+    m = _UUID_RE.search(base)
+    if m:
+        return m.group(0)
+    stem = base.split(".jsonl")[0]
+    return stem or None
 
 
 def _has_zstd():
@@ -69,6 +92,11 @@ def _zst_lines(path, how):
                     yield ln
 
 
+# 快速行过滤针（紧凑 JSON 与转义 JSON 两种形态；带空格变体兜底靠 _want_any）
+_MSG_NEEDLES = ('"type":"message"', '"type": "message"')
+_COLD_MSG_NEEDLES = ('\\"type\\":\\"message\\"', '\\"type\\": \\"message\\"')
+
+
 class OpenClawAdapter(Adapter):
     platform = "openclaw"
 
@@ -87,8 +115,13 @@ class OpenClawAdapter(Adapter):
         self.dir = os.path.join(self.base, "sessions")
         self._meta = None      # sessionId -> 是否机器触发
         self._date_range = (None, None)
-        self.stats = {"live": 0, "trajectory": 0, "zst": 0,
-                      "skipped_machine": 0, "date_filtered": 0}
+        # 事件级去重（本适配器内）：同一事件被 live/归档/冷归档重复存时只发一次。
+        # mid -> 规范化正文：同 id 不同正文**不丢**——那是改写/冲突事件，
+        # 交给 _dedup 记 event_key_mismatch 并两条都留，这里只合并真重复。
+        self._seen_ids = {}
+        self.stats = {"live": 0, "trajectory": 0, "archive": 0, "cold": 0,
+                      "skipped_machine": 0, "date_filtered": 0,
+                      "skipped_blob": 0, "dup_events": 0}
 
     def set_date_range(self, start, end):
         """限定只产出落在 [start, end]（GMT+8 闭区间）内的记录。"""
@@ -169,47 +202,151 @@ class OpenClawAdapter(Adapter):
     def _is_machine_session(self, sid):
         return bool(self._session_meta().get(sid))
 
-    # ---------------------------------------------------------------- 分源读取
-    def _iter_live(self, path):
-        """活会话：type=message 的逐条记录。"""
-        for seq, ln in enumerate(read_lines(path)):
+    # ---------------------------------------------------------------- 统一事件解析
+    def _emit(self, t, role, text, path, seq, sid, mid):
+        """按事件 id / 内容指纹在本适配器内去重后产出 Rec。"""
+        if mid:
+            body = " ".join(str(text or "").split())
+            if self._seen_ids.get(mid) == body:
+                self.stats["dup_events"] += 1
+                return None
+            self._seen_ids[mid] = body
+            return Rec(t, role, text, self.platform,
+                       source_id=str(mid), source=path, seq=seq,
+                       # 与 sqlite 后端共享 message_id 命名空间 → 同一事件
+                       # 跨后端可读两遍时靠 event_key 链接去重。
+                       event_key="openclaw:%s:%s" % (self.agent, mid),
+                       agent_id=self.agent, session_id=sid)
+        # 无原生 id：会话+时间+正文指纹当事件键——副本根/多份归档下的
+        # 同一事件仍能合并；不同事件（同 ts 同正文同会话）误合概率极低，
+        # 标 identity_uncertain 明示这是启发式身份。
+        h = hashlib.sha1(("%s|%s" % (
+            t.isoformat() if t else "",
+            " ".join(str(text or "").split()))).encode(
+            "utf-8", "replace")).hexdigest()[:16]
+        ek = "openclaw:%s:auto:%s:%s" % (self.agent, sid or "-", h)
+        if ek in self._seen_ids:
+            self.stats["dup_events"] += 1
+            return None
+        self._seen_ids[ek] = True
+        return Rec(t, role, text, self.platform,
+                   source_id=ek, source=path, seq=seq,
+                   event_key=ek,
+                   agent_id=self.agent, session_id=sid,
+                   identity_uncertain=True)
+
+    def _rec_from_event(self, o, path, seq, sid):
+        """pi 风格事件 dict → Rec（非 message / 非 user|assistant → None）。
+
+        ``sid`` 为文件名给出的兜底会话 id；事件流的 ``{"type":"session",
+        "id":..}`` 头会在调用方循环里更新它。
+        """
+        if o.get("type") != "message":
+            return None
+        m = o.get("message") or {}
+        role = m.get("role")
+        if role not in ("user", "assistant"):
+            return None
+        c = m.get("content")
+        if isinstance(c, list):
+            text = " ".join(x.get("text", "") for x in c
+                            if isinstance(x, dict) and x.get("type") == "text")
+        elif isinstance(c, str):
+            text = c
+        else:
+            return None
+        text = clean_text(text)
+        if not text:
+            return None
+        if role == "user" and is_system(text):
+            return None
+        t = parse_ts(o.get("timestamp") or o.get("created_at"))
+        if t is None:
+            return None
+        # pi 事件的顶层 ``id`` 就是 canonical 事件 uuid（= sqlite 的
+        # session_transcript_fts.message_id / transcript_events 事件 id）。
+        mid = (m.get("id") or m.get("messageId") or m.get("message_id")
+               or o.get("id") or o.get("messageId"))
+        return self._emit(t, role, text, path, seq, sid, mid)
+
+    def _iter_lines(self, lines, path, sid):
+        """统一解析 JSONL 行流：pi 风格逐事件行 + cold 的 ``kind`` 包装行。"""
+        for seq, ln in enumerate(lines):
             ln = ln.strip()
             if not ln:
                 continue
-            try:
-                o = json.loads(ln)
-            except ValueError:
-                continue
-            if o.get("type") != "message":
-                continue
-            m = o.get("message") or {}
-            role = m.get("role")
-            if role not in ("user", "assistant"):
-                continue
-            c = m.get("content")
-            if isinstance(c, list):
-                text = " ".join(x.get("text", "") for x in c
-                                if isinstance(x, dict) and x.get("type") == "text")
-            elif isinstance(c, str):
-                text = c
+            is_cold = '"kind"' in ln
+            if is_cold:
+                if '"header"' in ln:
+                    try:
+                        o = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if o.get("kind") == "header" and o.get("sessionId"):
+                        sid = str(o["sessionId"])
+                    continue
+                if '"event"' not in ln or \
+                        not any(n in ln for n in _COLD_MSG_NEEDLES):
+                    continue
+                try:
+                    o = json.loads(ln)
+                except ValueError:
+                    continue
+                if o.get("kind") != "event":
+                    continue
+                row = o.get("row") or {}
+                raw = row.get("event_json")
+                if raw is None and row.get("event_zstd"):
+                    try:
+                        import base64
+                        import zstandard
+                        blob = base64.b64decode(row["event_zstd"])
+                        raw = zstandard.ZstdDecompressor().decompress(
+                            blob, max_output_size=64 * 1024 * 1024).decode(
+                                "utf-8", "replace")
+                    except Exception:
+                        raw = None
+                if not raw:
+                    continue
+                try:
+                    inner = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(inner, dict):
+                    continue
+                if inner.get("type") == "session" and inner.get("id"):
+                    sid = str(inner["id"])
+                    continue
+                rec = self._rec_from_event(inner, path, seq, sid)
             else:
+                if '"session"' in ln and not any(
+                        n in ln for n in _MSG_NEEDLES):
+                    try:
+                        o = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if isinstance(o, dict) and o.get("type") == "session" \
+                            and o.get("id"):
+                        sid = str(o["id"])
+                    continue
+                if not any(n in ln for n in _MSG_NEEDLES):
+                    continue
+                try:
+                    o = json.loads(ln)
+                except ValueError:
+                    continue
+                if not isinstance(o, dict):
+                    continue
+                if o.get("type") == "session" and o.get("id"):
+                    sid = str(o["id"])
+                    continue
+                rec = self._rec_from_event(o, path, seq, sid)
+            if rec is None:
                 continue
-            if role == "user" and is_system(text):
+            if not self._in_date_range(rec.ts):
+                self.stats["date_filtered"] += 1
                 continue
-            t = parse_ts(o.get("timestamp"))
-            if t is None:
-                continue
-            mid = (m.get("id") or m.get("messageId") or m.get("message_id")
-                   or o.get("id") or o.get("messageId"))
-            sid = os.path.basename(path).split(".")[0] or None
-            yield Rec(t, role, text, self.platform,
-                      source_id=str(mid) if mid else None,
-                      source=path, seq=seq,
-                      # 与 sqlite 后端共享 message_id 命名空间 → 同一事件
-                      # 跨后端可读两遍时靠 event_key 链接去重。
-                      event_key=("openclaw:%s:%s" % (self.agent, mid))
-                      if mid else None,
-                      agent_id=self.agent, session_id=sid)
+            yield rec
 
     # 轨迹事件里可能存在的稳定事件 id 字段（按优先级；各 agent 实现不一）
     _TRAJ_ID_KEYS = (
@@ -242,7 +379,6 @@ class OpenClawAdapter(Adapter):
                 if v not in (None, ""):
                     return "traj:%s:%s:%s" % (rid or "-", typ, v), False
         # 无原生 id：正文+ts 只是指纹，**行号**才是当前源内的唯一鉴别器。
-        import hashlib
         body = " ".join(str(text or "").split())
         ts = str(o.get("ts") or "") if isinstance(o, dict) else ""
         h = hashlib.sha1((body + "|" + ts).encode("utf-8", "replace")).hexdigest()[:12]
@@ -316,90 +452,85 @@ class OpenClawAdapter(Adapter):
                               agent_id=self.agent, session_id=sid,
                               identity_uncertain=uncertain)
 
-    def _iter_zst(self, path, how):
-        """归档：解压后按活会话同样的结构解析。"""
-        for ln in _zst_lines(path, how):
-            ln = ln.strip()
-            if not ln:
-                continue
-            try:
-                o = json.loads(ln)
-            except ValueError:
-                continue
-            if o.get("type") != "message":
-                continue
-            m = o.get("message") or {}
-            role = m.get("role")
-            if role not in ("user", "assistant"):
-                continue
-            c = m.get("content")
-            if isinstance(c, list):
-                text = " ".join(x.get("text", "") for x in c
-                                if isinstance(x, dict) and x.get("type") == "text")
-            elif isinstance(c, str):
-                text = c
-            else:
-                continue
-            if role == "user" and is_system(text):
-                continue
-            t = parse_ts(o.get("timestamp"))
-            if t is None:
-                continue
-            mid = (m.get("id") or m.get("messageId") or m.get("message_id")
-                   or o.get("id") or o.get("messageId"))
-            sid = os.path.basename(path).split(".")[0] or None
-            yield Rec(t, role, text, self.platform,
-                      source_id=str(mid) if mid else None,
-                      source=path,
-                      event_key=("openclaw:%s:%s" % (self.agent, mid))
-                      if mid else None,
-                      agent_id=self.agent, session_id=sid)
-
     # ---------------------------------------------------------------- 主入口
+    def _archive_new(self, path):
+        """跨根归档去重：同名同大小的归档文件全进程只解一次。"""
+        try:
+            key = (os.path.basename(path), os.path.getsize(path))
+        except OSError:
+            key = (os.path.basename(path), -1)
+        if key in _SEEN_BLOBS:
+            return False
+        _SEEN_BLOBS.add(key)
+        return True
+
     def iter_records(self):
         if not self.available():
             return
 
-        live, traj, zst = {}, {}, {}
+        live, traj, archives = {}, {}, []
         for f in os.listdir(self.dir):
             if f.startswith("."):
                 continue
+            p = os.path.join(self.dir, f)
+            if not os.path.isfile(p):
+                continue
             if f.endswith(".trajectory.jsonl"):
-                traj[f[:-len(".trajectory.jsonl")]] = os.path.join(self.dir, f)
+                traj[f[:-len(".trajectory.jsonl")]] = p
+            elif ".jsonl.deleted." in f or ".jsonl.reset." in f:
+                archives.append(p)
             elif f.endswith(".jsonl"):
-                live[f[:-len(".jsonl")]] = os.path.join(self.dir, f)
-            else:
-                m = _ZST_RE.match(f)
-                if m:
-                    zst[m.group("sid")] = os.path.join(self.dir, f)
+                live[f[:-len(".jsonl")]] = p
+        cold_dir = os.path.join(self.dir, "cold")
+        if os.path.isdir(cold_dir):
+            for f in os.listdir(cold_dir):
+                p = os.path.join(cold_dir, f)
+                if f.endswith(".jsonl.zst") and os.path.isfile(p):
+                    archives.append(p)
 
-        how = _has_zstd() if zst else None
-        seen = set()
-        for group, kind in ((live, "live"), (traj, "trajectory"), (zst, "zst")):
+        how = _has_zstd()
+        seen_sids = set()
+        # live / trajectory：同一会话只取一个源（live 优先），其余源是同一
+        # 内容的另一种序列化，读了也只是重复。
+        for group, kind in ((live, "live"), (traj, "trajectory")):
             for sid, path in sorted(group.items()):
-                if sid in seen:
+                sid = _sid_of(path) or sid
+                if sid in seen_sids:
                     continue
                 if self._is_machine_session(sid):
                     self.stats["skipped_machine"] += 1
-                    seen.add(sid)
+                    seen_sids.add(sid)
                     continue
-                if kind == "live":
-                    it = self._iter_live(path)
-                elif kind == "trajectory":
-                    it = self._iter_trajectory(path)
-                else:
-                    if not how:
-                        continue
-                    it = self._iter_zst(path, how)
+                it = (self._iter_lines(read_lines(path), path, sid)
+                      if kind == "live" else self._iter_trajectory(path))
                 got = False
                 for rec in it:
                     got = True
-                    # 日期过滤在产出前做：文件后端无法按时间跳过文件，
-                    # 但至少不把区间外的 Rec 交上去攒进结果集。
-                    if not self._in_date_range(rec.ts):
+                    if kind == "trajectory" and not self._in_date_range(rec.ts):
                         self.stats["date_filtered"] += 1
                         continue
                     yield rec
                 if got:
-                    seen.add(sid)
+                    seen_sids.add(sid)
                     self.stats[kind] += 1
+
+        # 归档（deleted/reset/cold）：每份是独立快照，全部读、按事件去重。
+        for path in sorted(archives):
+            if path.endswith(".zst") and not how:
+                continue
+            if not self._archive_new(path):
+                self.stats["skipped_blob"] += 1
+                continue
+            sid = _sid_of(path)
+            if sid and self._is_machine_session(sid):
+                self.stats["skipped_machine"] += 1
+                continue
+            lines = (_zst_lines(path, how) if path.endswith(".zst")
+                     else read_lines(path))
+            kind = "cold" if os.sep + "cold" + os.sep in path else "archive"
+            got = False
+            for rec in self._iter_lines(lines, path, sid):
+                got = True
+                yield rec
+            if got:
+                self.stats[kind] += 1

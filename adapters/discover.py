@@ -20,7 +20,12 @@ from .cursor import CursorAdapter
 from .generic_jsonl import GenericAdapter
 from .antigravity import AntigravityAdapter
 from .opencode import OpenCodeAdapter
+from .zcode import ZCodeAdapter
 from .cline_roo import ClineAdapter, RooCodeAdapter
+from .devin import DevinAdapter
+from .deepseek import DeepSeekAdapter
+from .workbuddy import WorkBuddyAdapter
+from .qoder import QoderAdapter
 
 # 已知框架的记录目录（相对 home）——新增适配器时往这里加
 CANDIDATES = {
@@ -30,44 +35,91 @@ CANDIDATES = {
     "gemini-cli":  ".gemini",
     "cursor":      ".cursor",          # 实验：读 state.vscdb（sqlite）
     "generic":     None,               # 用户用 --path / HEALTH_CHAT_PATHS 指定
+    "antigravity": ".gemini/antigravity",
+    "opencode":    ".local/share/opencode",
+    "zcode":       ".zcode/cli/db",
+    "cline":       None,
+    "roo-code":    None,
+    "devin":       None,               # %APPDATA%/devin/cli 或 ~/.local/share/devin/cli
+    "deepseek":    ".dsh/sessions",
+    "workbuddy":   ".workbuddy/projects",
+    "codebuddy":   ".codebuddy/projects",
+    "qoder":       ".qoder/projects",
 }
 
 ALL_PLATFORMS = ["openclaw", "claude-code", "codex", "gemini-cli", "cursor", "generic",
-                 "antigravity", "opencode", "cline", "roo-code"]
+                 "antigravity", "opencode", "cline", "roo-code", "zcode",
+                 "devin", "deepseek", "workbuddy", "codebuddy", "qoder"]
+
+# 平台名 → 报告里给人看的标签
+PLATFORM_LABELS = {
+    "openclaw": "OpenClaw",
+    "claude-code": "Claude Code",
+    "codex": "Codex CLI",
+    "gemini-cli": "Gemini CLI",
+    "cursor": "Cursor",
+    "generic": "通用目录(--path)",
+    "antigravity": "Antigravity",
+    "opencode": "OpenCode",
+    "cline": "Cline",
+    "roo-code": "Roo Code",
+    "zcode": "ZCode",
+    "devin": "Devin",
+    "deepseek": "DeepSeek",
+    "workbuddy": "WorkBuddy",
+    "codebuddy": "CodeBuddy",
+    "qoder": "Qoder",
+}
+
+# 已检测到但读不了的工具：presence 检查（只看路径存在，不读内容），
+# 在报告的「数据来源总览」里单列原因，不进适配器链。
+UNSUPPORTED_TOOLS = (
+    {"label": "Windsurf (Codeium Cascade)",
+     "paths": (".codeium/windsurf",),
+     "reason": "会话存于 protobuf/加密存储，当前版本无法解析"},
+    {"label": "Grok CLI",
+     "paths": (".grok/sessions/session_search.sqlite",),
+     "reason": "索引库无逐条消息时间戳，无法还原时间线"},
+    {"label": "Claude Desktop",
+     "paths": ("AppData/Roaming/Claude",
+               "Library/Application Support/Claude"),
+     "reason": "会话在云端，本地无正文"},
+)
 
 
 def _openclaw_adapters_for(home, agent):
     """某个 (home, agent) 在所有布局下的适配器列表（双布局真合并）。
 
-    - SQLite 后端优先：同一 agent 任一有正文表的库命中就只走库，不再读文件
-      （两者是同一会话的两种后端，双算会翻倍）。
-    - 文件后端按 (agents_dir, agent) 每处各建一个：``agents/`` 与
-      ``.openclaw/agents/`` 并存时两边的 sessions 都计。
+    v3.0：SQLite 与文件后端**都建**——归档会话（deleted/reset/cold）只在
+    文件里，active 事件只在库里；同一事件被两边各读一遍时靠
+    ``event_key=openclaw:<agent>:<message id>`` 在 collect 层去重，
+    二选一不是去重手段，而是丢数据手段。
     """
     sqlites = [a for a in OpenClawSqliteAdapter.for_all_layouts(home, agent)
                if a.available()]
-    if sqlites:
-        return sqlites
-    return [a for a in OpenClawAdapter.for_all_layouts(home, agent)
-            if a.available()]
+    files = [a for a in OpenClawAdapter.for_all_layouts(home, agent)
+             if a.available()]
+    for a in sqlites + files:
+        a.root = home
+    return sqlites + files
 
 
-def known_adapters(home=None, agent="main", paths=None):
+def known_adapters(home=None, agent="main", paths=None, deep_scan=None):
     """按优先级返回适配器列表。
 
     ``home`` 为 None 时进入**自动模式**：用 probe 把本机上所有真实的会话
-    后端都找出来，每个（状态根, agent）建一个适配器。这是「零配置」的关键
-    ——用户不需要知道自己的数据在哪。
+    后端都找出来（含目录名级深扫发现的状态根），每个（状态根, agent）建
+    一个适配器。这是「零配置」的关键——用户不需要知道自己的数据在哪。
 
     显式 home 且 ``agent`` 为 ``*``/``all``/None 时，不再把 ``*`` 当字面路径
     拼进 ``agents/*/agent/openclaw-agent.sqlite``（P0-3），而是调用
     ``probe.agents_in(home)`` 枚举真实 agent，每个建一个适配器。
 
-    同一个后端只保留「真正可用」的那份：SQLite 有正文表就不再走文件后端
-    （否则重复计数）。
+    同一后端只保留「真正可用」的那份；sqlite 与文件后端并列时**两个都
+    读**（归档只在文件里，事件去重靠 event_key）。
     """
     if home is None:
-        return _auto_adapters(agent, paths)
+        return _auto_adapters(agent, paths, deep_scan=deep_scan)
 
     want_all = (not agent) or agent in ("*", "all")
     openclaw = []
@@ -97,16 +149,24 @@ def _other_adapters(home=None, paths=None):
         GenericAdapter(paths=paths, home=home),
         AntigravityAdapter(home=home),
         OpenCodeAdapter(home=home),
+        ZCodeAdapter(home=home),
         ClineAdapter(home=home),
         RooCodeAdapter(home=home),
+        DevinAdapter(home=home),
+        DeepSeekAdapter(home=home),
+        WorkBuddyAdapter(home=home),
+        QoderAdapter(home=home),
     ]
 
 
-def _auto_adapters(agent="main", paths=None):
+def _auto_adapters(agent="main", paths=None, deep_scan=None):
     """自动模式：自己找数据，再建适配器。
 
     ``agent`` 传 "*" / "all" / None 表示全要——用户没指定时，「我被 AI 用了
     多久」理应包含他所有的 agent，而不是只有叫 main 的那个。
+
+    ``deep_scan`` 透传给 ``probe.inventory``：None 默认开（可被
+    HEALTH_NO_DEEP_SCAN 关），False 关闭目录名级深扫。
     """
     try:
         import probe as _probe
@@ -117,8 +177,10 @@ def _auto_adapters(agent="main", paths=None):
     out, seen = [], set()
 
     try:
-        rep = {"openclaw": [entry for entry in _probe.inventory()["sources"]
-                            if entry["platform"] == "openclaw" and entry["status"] == "detected"]}
+        rep = {"openclaw": [entry for entry in
+                            _probe.inventory(deep_scan=deep_scan)["sources"]
+                            if entry["platform"] == "openclaw" and
+                            entry["status"] == "detected"]}
     except Exception:
         rep = {"openclaw": []}
 
@@ -127,12 +189,13 @@ def _auto_adapters(agent="main", paths=None):
         if not want_all and ag != agent:
             continue
         root = item.get("root")
-        # 去重键用 (数据真实路径, agent)：同一 root 双布局下的不同目录
+        # 去重键用 (数据真实路径, agent, kind)：同一 root 双布局下的不同目录
         # 是不同数据，都要建适配器；junction/别名指向同一份的会被 realpath 收掉。
         try:
-            key = (os.path.realpath(item.get("path") or root or "").lower(), ag)
+            key = (os.path.realpath(item.get("path") or root or "").lower(),
+                   ag, item.get("kind"))
         except Exception:
-            key = (str(item.get("path") or root).lower(), ag)
+            key = (str(item.get("path") or root).lower(), ag, item.get("kind"))
         if key in seen:
             continue
         seen.add(key)
@@ -148,23 +211,34 @@ def _auto_adapters(agent="main", paths=None):
             if sd:
                 a.dir = sd
                 a.base = os.path.dirname(sd)
-        if a.available():
-            out.append(a)
+        a.root = root
+        # 不可用的也保留：collect 会把它标成 absent/empty，让来源总览里
+        # 「有这个根但读不了」可见，而不是静默消失。
+        out.append(a)
 
     return out + _other_adapters(None, paths)
 
 
-def discover(home=None, paths=None):
+def discover(home=None, paths=None, deep_scan=None):
     """返回本机可用的平台名列表（仅探测，保证只读）。"""
     seen = []
-    for a in known_adapters(home, paths=paths):
+    for a in known_adapters(home, paths=paths, deep_scan=deep_scan):
         if a.available() and a.platform not in seen:
             seen.append(a.platform)
     return seen
 
 
+def _adapter_source_hint(a):
+    """适配器的数据落点提示（best-effort，不进统计也不输出真实路径的场合另算）。"""
+    for attr in ("db_path", "dir"):
+        v = getattr(a, attr, None)
+        if v:
+            return str(v)
+    return None
+
+
 def collect(platforms=None, home=None, agent="main", paths=None,
-            start=None, end=None):
+            start=None, end=None, progress=None, deep_scan=None):
     """跨框架收集，返回按时间排序的 [Rec]。platforms=None 表示全部可用平台。
 
     - 每个适配器异常单独记到 ``collect.errors``（P0-8 之前是静默吞掉）；
@@ -173,16 +247,43 @@ def collect(platforms=None, home=None, agent="main", paths=None,
     - ``start`` / ``end``（datetime.date）给定日期区间时，先调适配器的
       ``set_date_range`` 让它下推（SQLite WHERE / 逐条跳过），并在
       累加前统一再过滤一次——适配器没实现下推也不会漏数据，只慢不慢准。
+
+    限额口径（阶段5a）：
+    - 计数只算**在区间内、最终被保留**的记录——历史总量不再提前烧光配额；
+    - 每个适配器独立计数：单源触顶记 ``truncated`` 并继续下一个适配器，
+      不再 ``break`` 掉所有后续来源；
+    - 全局 120 秒预算兜底：命中后当前适配器截断、其余标记 skipped。
+
+    ``collect.source_stats``：每个适配器一条
+    ``{platform, label, path, status, user_msgs, assistant_msgs,
+      first_ts, last_ts, error, truncated, excluded, excluded_note}``，
+    status ∈ ok / empty / absent / error / skipped——报告的「数据来源
+    总览」直接消费这份清单。
+
+    ``progress``：可调用对象或 True——每个适配器扫完打印/回调一行
+    ``扫描 X … N 条 (M.Ms)``（True 时打到 stderr）。
+
+    ``deep_scan``：OpenClaw 状态根的目录名级深扫（有界遍历，不读文件
+    内容）。None → 默认开（可被 HEALTH_NO_DEEP_SCAN 环境变量否决）；
+    False 时只查已知位置与显式配置根。
+
+    ``collect.openclaw_roots``：每个 OpenClaw 状态根一行
+    ``{root, agents, user_msgs, assistant_msgs, first_ts, last_ts}``，
+    供报告「数据来源总览」按根展示。
     """
     from time import monotonic
+    import sys
     from .base import in_range
-    deadline = monotonic() + 30
-    record_limit = 50_000
-    character_limit = 16_000_000
-    characters = 0
-    inspected = 0
+    if progress is True:
+        progress = lambda msg: print(msg, file=sys.stderr)
+    elif not callable(progress):
+        progress = None
+    deadline = monotonic() + 120
+    record_limit = 1_000_000          # 每适配器：区间内保留条数上限
+    character_limit = 16_000_000      # 每适配器：区间内保留字符数上限
     out = []
     errors = []
+    stats = []
     # --path 落进已发现 openclaw 根时，跳过 generic，避免两份数据算两遍
     skip_generic = False
     if paths:
@@ -193,7 +294,8 @@ def collect(platforms=None, home=None, agent="main", paths=None,
                     pr = os.path.realpath(os.path.expanduser(p)).lower()
                 except Exception:
                     continue
-                for item in (_probe.scan(home) or {}).get("openclaw", []):
+                for item in (_probe.scan(home, deep_scan=deep_scan) or {}
+                             ).get("openclaw", []):
                     root = item.get("root") or ""
                     try:
                         rr = os.path.realpath(root).lower()
@@ -211,50 +313,170 @@ def collect(platforms=None, home=None, agent="main", paths=None,
         except Exception:
             pass
 
-    for a in known_adapters(home, agent, paths=paths):
-        if monotonic() >= deadline:
-            errors.append("扫描总耗时超过 30 秒，已提前中止")
-            break
+    adapters = known_adapters(home, agent, paths=paths,
+                              deep_scan=deep_scan)
+    global_deadline_hit = False
+    if progress:
+        try:
+            import probe as _probe
+            ds = getattr(_probe.deep_scan_roots, "stats", {}) or {}
+            if ds.get("ran"):
+                progress("扫描 OpenClaw 数据目录 … 找到 %d 个（%.1fs%s）" % (
+                    len(ds.get("found") or []),
+                    ds.get("elapsed", 0.0),
+                    "，已超时截断" if ds.get("truncated") else ""))
+        except Exception:
+            pass
+    for a in adapters:
+        plat = getattr(a, "platform", "?") or "?"
+        entry = {"platform": plat,
+                 "label": PLATFORM_LABELS.get(plat, plat),
+                 "path": _adapter_source_hint(a),
+                 "root": getattr(a, "root", None),
+                 "agent": getattr(a, "agent", None),
+                 "status": "skipped",
+                 "user_msgs": 0, "assistant_msgs": 0,
+                 "first_ts": None, "last_ts": None,
+                 "error": None, "truncated": False,
+                 "excluded": 0, "excluded_note": None}
+        stats.append(entry)
+
+        if global_deadline_hit:
+            entry["error"] = "扫描总耗时超过 120 秒，未继续探测"
+            continue
         if platforms and a.platform not in platforms:
             continue
         if skip_generic and a.platform == "generic":
+            entry["error"] = "--path 与已发现的 openclaw 数据重叠，已跳过"
             continue
-        if not a.available():
+        try:
+            avail = a.available()
+        except Exception as e:
+            entry["status"] = "error"
+            entry["error"] = repr(e)
+            errors.append("%s: %r" % (plat, e))
             continue
+        if not avail:
+            entry["status"] = "absent"
+            if progress:
+                progress("扫描 %s … 未发现" % entry["label"])
+            continue
+        entry["status"] = "empty"
         # 日期下推：先给适配器区间提示（SQLite WHERE / 逐条跳过），
         # 再累加前统一过滤一次——适配器没实现下推时结果不变，只多扫。
         try:
             a.set_date_range(start, end)
         except Exception:
             pass
+        kept = 0
+        kept_chars = 0
+        t0 = monotonic()
         try:
-            exhausted = False
             for r in a.iter_records():
-                inspected += 1
-                if monotonic() >= deadline or inspected > record_limit:
-                    exhausted = True
-                    break
                 if not in_range(r.ts, start, end):
                     continue
-                characters += len(r.text or "")
-                if characters > character_limit:
-                    exhausted = True
+                kept += 1
+                kept_chars += len(r.text or "")
+                if kept > record_limit or kept_chars > character_limit:
+                    entry["truncated"] = True
+                    errors.append(
+                        "%s: 达到单源上限（%d 条 / %d 字符），结果被截断"
+                        % (plat, record_limit, character_limit))
+                    break
+                if monotonic() >= deadline:
+                    entry["truncated"] = True
+                    global_deadline_hit = True
+                    errors.append("扫描总耗时超过 120 秒，已提前中止")
                     break
                 out.append(r)
-            if exhausted:
-                errors.append("扫描已达记录条数或字符数上限，结果被截断")
-                break
+                if r.role == "user":
+                    entry["user_msgs"] += 1
+                elif r.role == "assistant":
+                    entry["assistant_msgs"] += 1
+                if r.ts is not None:
+                    if entry["first_ts"] is None or r.ts < entry["first_ts"]:
+                        entry["first_ts"] = r.ts
+                    if entry["last_ts"] is None or r.ts > entry["last_ts"]:
+                        entry["last_ts"] = r.ts
+            if entry["user_msgs"] or entry["assistant_msgs"]:
+                entry["status"] = "ok"
         except Exception as e:  # 适配器异常必须可见，不能静默吞
-            errors.append("%s: %r" % (getattr(a, "platform", "?"), e))
-            continue
+            entry["status"] = "error"
+            entry["error"] = repr(e)
+            errors.append("%s: %r" % (plat, e))
+        # 适配器自报的「程序生成过滤」计数（如 Claude Code 的 sdk/temp 排除）
+        try:
+            entry["excluded"] = int(getattr(a, "excluded", 0) or 0)
+            entry["excluded_note"] = getattr(a, "excluded_note", None)
+        except Exception:
+            pass
+        if progress:
+            n = entry["user_msgs"] + entry["assistant_msgs"]
+            extra = ""
+            if entry["excluded"]:
+                extra = "（另排除 %d 条程序生成记录）" % entry["excluded"]
+            elif entry["status"] == "error":
+                extra = "（读取失败）"
+            progress("扫描 %s … %d 条%s（%.1fs）" % (
+                entry["label"], n, extra, monotonic() - t0))
+        continue
     out.sort(key=lambda r: r.ts)
 
     dedup = _dedup(out)
     collect.errors = errors
+    collect.source_stats = stats
+    # 每个 OpenClaw 状态根聚合一行（跨 agent × 后端），给来源总览用。
+    roots_agg = {}
+    for e in stats:
+        if e["platform"] != "openclaw" or not e.get("root"):
+            continue
+        g = roots_agg.setdefault(
+            e["root"], {"root": e["root"], "agents": set(),
+                        "user_msgs": 0, "assistant_msgs": 0,
+                        "first_ts": None, "last_ts": None,
+                        "status": e["status"]})
+        if e.get("agent"):
+            g["agents"].add(e["agent"])
+        g["user_msgs"] += e["user_msgs"]
+        g["assistant_msgs"] += e["assistant_msgs"]
+        for k_src, k_dst in (("first_ts", "first_ts"), ("last_ts", "last_ts")):
+            v = e.get(k_src)
+            if v is None:
+                continue
+            cur = g[k_dst]
+            if cur is None or (k_dst == "first_ts" and v < cur) or \
+                    (k_dst == "last_ts" and v > cur):
+                g[k_dst] = v
+    oc_roots = []
+    for g in roots_agg.values():
+        g["agents"] = sorted(g["agents"])
+        oc_roots.append(g)
+    oc_roots.sort(key=lambda g: -(g["user_msgs"] + g["assistant_msgs"]))
+    collect.openclaw_roots = oc_roots
     collect.conflicts = list(getattr(_dedup, "conflicts", []) or [])
     collect.conflict_clusters = list(
         getattr(_dedup, "conflict_clusters", []) or [])
     return dedup
+
+
+def unsupported_tools(home=None):
+    """已检测到但读不了的 AI 工具（只看路径存在性，不读内容）。
+
+    返回 ``[{"label", "path", "reason"}]``；路径不存在的工具不返回。
+    """
+    home = home or os.path.expanduser("~")
+    out = []
+    for spec in UNSUPPORTED_TOOLS:
+        hit = None
+        for rel in spec["paths"]:
+            p = os.path.join(home, rel)
+            if os.path.exists(p):
+                hit = p
+                break
+        if hit:
+            out.append({"label": spec["label"], "path": hit,
+                        "reason": spec["reason"]})
+    return out
 
 
 def _norm_text(t):
@@ -562,7 +784,7 @@ def _scope_digest(plat, aid, sess, backend):
 
 # 已登记的 canonical event_key namespace 白名单（阶段2d 最小策略，
 # 阶段2e 起加显式 register/unregister/list API，详见
-# docs/canonical-event-identity.md）。适配器提供的 event_key
+# docs/dev/canonical-event-identity.md）。适配器提供的 event_key
 # 必须以其中任一前缀开头才被视为「显式 canonical 链接」；未登记的
 # event_key 在 _dedup 中被视同无 canonical id（保守，不跨源合并）。
 #
@@ -631,4 +853,6 @@ _dedup.conflicts = []
 collect.errors = []
 collect.conflicts = []
 collect.conflict_clusters = []
+collect.source_stats = []
+collect.openclaw_roots = []
 _dedup.conflict_clusters = []

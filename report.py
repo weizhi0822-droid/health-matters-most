@@ -324,8 +324,10 @@ h2 .en{opacity:.55;font-weight:400;font-size:.72rem;margin-left:.5rem}
 .sig li:last-child{border:0}
 .sig li em{color:var(--a3);font-style:normal;margin-right:.6rem;font-size:.7rem}
 .daychart{display:flex;align-items:flex-end;gap:5px;height:150px;margin-top:.6rem}
-.daychart .col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;
-  align-items:center;gap:2px}
+/* .col 必须占满容器高，否则 align-items:flex-end 下子元素 % 高度全部塌成
+   min-height（柱图只剩一条 2px 底线） */
+.daychart .col{flex:1;height:100%;display:flex;flex-direction:column;
+  justify-content:flex-end;align-items:center;gap:2px}
 .daychart .bu{width:100%;background:var(--a3);border-radius:3px 3px 0 0;min-height:2px}
 .daychart .ba{width:100%;background:color-mix(in srgb,var(--a3) 32%,transparent);
   border-radius:0 0 3px 3px;min-height:2px}
@@ -358,6 +360,7 @@ h2 .en{opacity:.55;font-weight:400;font-size:.72rem;margin-left:.5rem}
 .cmp .dv.bad{color:var(--a2)}
 .cmp .dv.flat{opacity:.45}
 .foot{margin-top:3rem;opacity:.55;font-size:.72rem;text-align:center;line-height:2}
+.src td.st{white-space:nowrap}
 """
 
 
@@ -381,7 +384,180 @@ def _bar(ok, bad):
             f'<i class="bad" style="width:{100 - op:.1f}%"></i></div>')
 
 
-def render_html(a, label, line, platform_note, compare=None):
+_SOURCE_STATUS_CN = {
+    "ok": "已读取",
+    "empty": "已发现，周期内无记录",
+    "absent": "未安装 / 未发现",
+    "error": "读取失败",
+    "skipped": "未探测",
+}
+
+
+def _render_sources(sources, unsupported, oc_roots=None):
+    """数据来源总览：每个已知来源读到多少、什么时间范围、或为什么没数据。
+
+    排序：已读取（按你的消息数降序）→ 已检测到但无法读取 → 已发现但无记录
+    → 未安装（折叠成一行列出名字）。
+    """
+    if not sources and not unsupported and not oc_roots:
+        return ""
+    ok_rows, err_rows, empty_rows, absent_names, skipped_names = \
+        [], [], [], [], []
+
+    def _row(s, status_cn, remark="", tip=""):
+        u, aa = s.get("user_msgs") or 0, s.get("assistant_msgs") or 0
+        n_txt = "%d / %d" % (u, aa) if (u or aa) else "—"
+        first, last = s.get("first_ts"), s.get("last_ts")
+        rng = ("%s ~ %s" % (str(first)[:10], str(last)[:10])) if first else "—"
+        return ('<tr%s><td class="nm">%s</td><td class="st">%s</td>'
+                '<td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                    tip, _esc(s.get("label") or s.get("platform") or "?"),
+                    _esc(status_cn), _esc(n_txt), _esc(rng),
+                    _esc(remark or "—")))
+
+    for s in sources or []:
+        status = s.get("status") or "empty"
+        remark = ""
+        if s.get("truncated"):
+            remark = "已达单源上限被截断"
+        if s.get("excluded"):
+            base_note = s.get("excluded_note") or "条程序生成记录"
+            remark = (remark + "；" if remark else "") + \
+                     "已排除 %d %s" % (s["excluded"], base_note)
+        if status == "ok":
+            ok_rows.append((-(s.get("user_msgs") or 0),
+                            _row(s, _SOURCE_STATUS_CN["ok"], remark)))
+        elif status == "error":
+            tip = ' title="%s"' % _esc(s["error"]) if s.get("error") else ""
+            err_rows.append(_row(s, _SOURCE_STATUS_CN["error"], remark, tip))
+        elif status == "empty":
+            empty_rows.append(_row(s, _SOURCE_STATUS_CN["empty"], remark))
+        elif status == "skipped":
+            skipped_names.append(s.get("label") or s.get("platform") or "?")
+        else:
+            absent_names.append(s.get("label") or s.get("platform") or "?")
+    for u in unsupported or []:
+        err_rows.append(
+            '<tr><td class="nm">%s</td><td class="st">%s</td><td>—</td>'
+            '<td>—</td><td>%s</td></tr>' % (
+                _esc(u.get("label") or "?"), _esc("已检测到但无法读取"),
+                _esc(u.get("reason") or "")))
+    body = [r for _n, r in sorted(ok_rows, key=lambda x: x[0])]
+    body += err_rows + empty_rows
+    if skipped_names:
+        body.append(
+            '<tr><td class="nm">%s</td><td class="st">%s</td><td>—</td>'
+            '<td>—</td><td>—</td></tr>' % (
+                _esc("、".join(skipped_names)), _esc("未探测（未选中）")))
+    if absent_names:
+        body.append(
+            '<tr><td class="nm">%s</td><td class="st">%s</td><td>—</td>'
+            '<td>—</td><td>—</td></tr>' % (
+                _esc("、".join(absent_names)), _esc("未安装 / 未发现")))
+    # OpenClaw 按状态根的小表：多份副本根/数据搬过家时让用户看见每个根
+    # 各自的贡献（行内计数为读取条数，跨根重复事件已在下游去重）。
+    roots_html = ""
+    if oc_roots:
+        rows = []
+        for g in oc_roots:
+            rng = ("%s ~ %s" % (str(g.get("first_ts"))[:10],
+                                str(g.get("last_ts"))[:10])
+                   if g.get("first_ts") else "—")
+            rows.append(
+                "<tr><td class=\"nm\">%s</td><td>%s</td>"
+                "<td>%d / %d</td><td>%s</td></tr>" % (
+                    _esc(g.get("root") or "?"),
+                    _esc("、".join(g.get("agents") or []) or "—"),
+                    g.get("user_msgs") or 0,
+                    g.get("assistant_msgs") or 0,
+                    _esc(rng)))
+        roots_html = (
+            '<h3 style="margin:1.2em 0 .4em">OpenClaw 数据根'
+            '<span class="en">共 %d 个（junction/副本已按真实路径去重）'
+            '</span></h3>'
+            '<div class="cmp src"><table><tr><th>状态根</th><th>Agents</th>'
+            '<th>你的消息 / AI 消息</th><th>时间范围</th></tr>%s</table></div>'
+            % (len(oc_roots), "".join(rows)))
+    return ('<h2>数据来源总览<span class="en">本机 AI 工具读取情况</span></h2>'
+            '%s'
+            '<div class="cmp src"><table><tr><th>来源</th>'
+            '<th style="width:9.5em">状态</th>'
+            '<th>你的消息 / AI 消息</th><th>时间范围</th><th>备注</th></tr>'
+            '%s</table></div>'
+            '<div class="legend"><span style="opacity:.6">'
+            '注：总览为读取条数，「按平台分布」等下游指标是去重、过滤后的口径'
+            '</span></div>' % (roots_html, "".join(body)))
+
+
+def _render_platform_breakdown(by_platform, platform_labels=None):
+    """按平台的人类消息分布（「哪个工具拽住你最多」）。"""
+    items = [(p, v) for p, v in (by_platform or {}).items()
+             if (v or {}).get("messages")]
+    if len(items) < 2:
+        return ""  # 单一平台没必要拆
+    items.sort(key=lambda kv: -kv[1]["messages"])
+    total = sum(v["messages"] for _, v in items) or 1
+    rows = []
+    for p, v in items:
+        label = (platform_labels or {}).get(p, p)
+        pct = v["messages"] / total * 100
+        rows.append('<tr><td class="nm">%s</td><td class="cv">%d<small>条</small></td>'
+                    '<td class="pv">≈%d<small>token</small></td>'
+                    '<td>%.0f%%</td></tr>' % (
+                        _esc(label), v["messages"], v.get("tokens") or 0, pct))
+    return ('<h2>哪个工具拽住你最多<span class="en">按平台分布（你的指令）</span></h2>'
+            '<div class="cmp"><table><tr><th>平台</th><th>指令数</th>'
+            '<th>字数估计</th><th>占比</th></tr>%s</table></div>' % "".join(rows))
+
+
+def _render_webai(web_ai):
+    """网页版 AI 使用：每站点访问表 + 24h 分布。访问≠消息，不混进指令指标。"""
+    if not web_ai:
+        return ""
+    if not web_ai.get("enabled"):
+        return ""
+    sites = web_ai.get("sites") or {}
+    if not sites:
+        return ""
+    rows = []
+    by_hour_total = [0] * 24
+    for name, s in sites.items():
+        for h, n in enumerate(s.get("by_hour") or []):
+            by_hour_total[h] += n
+        first = (s.get("first") or "")[:10]
+        last = (s.get("last") or "")[:10]
+        rng = "%s ~ %s" % (first, last) if first else "—"
+        rows.append('<tr><td class="nm">%s</td><td class="cv">%d<small>次</small></td>'
+                    '<td>%d<small>天</small></td><td>%.0f<small>分钟(估)</small></td>'
+                    '<td>%s</td></tr>' % (
+                        _esc(name), s.get("visits") or 0,
+                        s.get("active_days") or 0,
+                        s.get("est_minutes") or 0, _esc(rng)))
+    mx = max(by_hour_total) or 1
+    cols = "".join(
+        '<div class="col" title="%02d:00 %d 次">'
+        '<div class="bu" style="height:%d%%"></div>'
+        '<div class="lb">%02d</div></div>' % (h, n, n / mx * 100, h)
+        for h, n in enumerate(by_hour_total))
+    errs = web_ai.get("errors") or []
+    err_html = ("<div class=legend>⚠️ %s</div>"
+                % _esc(" · ".join(errs[:3]))) if errs else ""
+    return ('<h2>网页版 AI<span class="en">浏览器访问统计 · 不计入指令</span></h2>'
+            '<div class="cmp"><table><tr><th>站点</th><th>访问</th>'
+            '<th>活跃天数</th><th>估算停留</th><th>时间范围</th></tr>'
+            '%s</table></div>'
+            '<div class="daychart" style="height:90px">%s</div>'
+            '<div class="legend"><span><b style="color:var(--a3)">■</b> '
+            '按小时的访问分布</span>'
+            '<span style="opacity:.6">合计 %d 次访问 · 约 %.0f 分钟 · '
+            '访问≠指令，不与上面的消息指标合并</span></div>%s' % (
+                "".join(rows), cols,
+                web_ai.get("total_visits") or 0,
+                web_ai.get("total_est_minutes") or 0, err_html))
+
+
+def render_html(a, label, line, platform_note, compare=None,
+                platform_labels=None):
     if not a:
         return ("<!doctype html><meta charset=utf-8><title>健康最重要</title>"
                 "<body><p style='padding:3rem;text-align:center'>该周期没有会话记录。</p>")
@@ -439,8 +615,20 @@ def render_html(a, label, line, platform_note, compare=None):
 
     ratio_txt = f'{a["ratio"]}:1' if a["ratio"] else "—"
     note = f'　|　{_esc(platform_note)}' if platform_note else ""
+    # 网页版 AI 的一句话摘要进标题行——它是独立口径（访问≠指令），
+    # 只在标题提一笔，明细在下方「网页版 AI」区块
+    _w = a.get("web_ai") or {}
+    if _w.get("enabled") and (_w.get("total_visits") or 0) > 0:
+        note += ("　|　网页版 AI：%d 次访问 · 约 %.1f 小时(估)"
+                 % (_w["total_visits"], (_w.get("total_est_minutes") or 0) / 60))
     compare_html = _render_compare(compare)
     dedup_html = _render_dedup(a.get("dedup") or {})
+    plat_html = _render_platform_breakdown(
+        (a.get("breakdown") or {}).get("by_platform"), platform_labels)
+    webai_html = _render_webai(a.get("web_ai"))
+    sources_html = _render_sources(a.get("sources"),
+                                   a.get("unsupported_sources"),
+                                   a.get("openclaw_roots"))
 
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -477,6 +665,8 @@ def render_html(a, label, line, platform_note, compare=None):
   <div class="l">AI / 你 的产出字数比</div></div>
 </div>
 
+{sources_html}
+
 <h2>你花的时间 vs 白花的时间<span class="en">有效 / 损耗</span></h2>
 {_bar(100 - lose_pct, lose_pct)}
 <div class="legend">
@@ -496,6 +686,10 @@ def render_html(a, label, line, platform_note, compare=None):
 
 <h2>你说过不止一次的规则<span class="en">没被固化的指令</span></h2>
 <div class="rulelist">{''.join(rule_html)}</div>
+
+{plat_html}
+
+{webai_html}
 
 {compare_html}
 
@@ -520,6 +714,10 @@ def render_html(a, label, line, platform_note, compare=None):
 一条消息只计一次，取命中的最高权重。</small></p>
 <p><b>损耗时长：</b>{a["lose_min"]} 分钟 = min（活跃时长, 阅读时长）× 损耗占比。<br>
 <small>取 min 是为了不把"你根本没在电脑前"的时间算进损失。</small></p>
+<p><b>敲字口径：</b>单条消息计入「敲字/token」的字符数封顶 {base.get("char_cap", 4000)}，
+粘贴进来的大段日志/代码不按敲字计价。<br>
+<small>本期原始合计 {base.get("chars_raw", base["chars"]):,} 字，
+封顶后计 {base["chars"]:,} 字。</small></p>
 <p style="opacity:.8"><b>⚠️ 局限（请当参考，不要当判决书）：</b></p>
 <ul style="font-size:.82rem;opacity:.78;line-height:1.8;margin-top:.3rem">
 <li>这是<b>启发式</b>，不是语义理解。「还要多久能到公司」这类正常发问也会被算成催促。</li>
@@ -748,16 +946,89 @@ def _render_compare(compare):
 <span style="opacity:.6">注：活跃类指标越高就越被拽住，所以下降算变好</span></div>"""
 
 
+def _source_stats():
+    """collect() 记录的 per-adapter 读取结果（数据来源总览 用）。"""
+    try:
+        import importlib
+        _disc = importlib.import_module("adapters.discover")
+        return [dict(s) for s in
+                (getattr(_disc.collect, "source_stats", []) or [])]
+    except Exception:
+        return []
+
+
+def _openclaw_roots():
+    """collect() 聚合的按状态根一行 OpenClaw 数据根。"""
+    try:
+        import importlib
+        _disc = importlib.import_module("adapters.discover")
+        return [dict(g) for g in
+                (getattr(_disc.collect, "openclaw_roots", []) or [])]
+    except Exception:
+        return []
+
+
+def _unsupported_sources(home=None):
+    """已检测到但读不了的工具（presence only）。"""
+    try:
+        import importlib
+        _disc = importlib.import_module("adapters.discover")
+        return _disc.unsupported_tools(home)
+    except Exception:
+        return []
+
+
+def _webai_block(start, end, enabled=True, home=None):
+    """网页版 AI 使用统计（浏览器历史）。enabled=False → 返回禁用占位。"""
+    try:
+        from adapters import web_ai
+    except Exception:
+        return None
+    if not enabled:
+        return web_ai.empty("用户用 --no-browser 关闭")
+    try:
+        return web_ai.scan(start=start, end=end, home=home)
+    except Exception as e:
+        blk = web_ai.empty()
+        blk["errors"] = ["web_ai 扫描失败: %r" % e]
+        return blk
+
+
 def build(period, anchor, agent, platform, sessions, home,
-          gap_min, think_gap_min, paths=None, compare=False):
+          gap_min, think_gap_min, paths=None, compare=False,
+          browser=True, progress=None, deep_scan=None):
+    if progress is True:
+        progress = lambda m: print(m, file=sys.stderr)
+    elif not callable(progress):
+        progress = None
     start, end, label, line = resolve_range(period, anchor)
     # 收集一次 Rec，同时展开事件流（同一份数据）——v2.4.2 起报告默认也带
     # by_platform/by_hour/late_night，让 card_html.py 不需要再跑第二次扫描。
-    recs = collect_recs(agent, platform, sessions, home, start, end, paths=paths)
+    recs = collect_recs(agent, platform, sessions, home, start, end, paths=paths,
+                        progress=progress, deep_scan=deep_scan)
     events = [(r.ts, r.role, r.text) for r in recs]
     platforms = {r.platform for r in recs}
     a = analyze(events, gap_min, think_gap_min)
-    note = ("平台：" + "/".join(sorted(platforms))) if platforms else ""
+    try:
+        import importlib
+        _pl = importlib.import_module("adapters.discover").PLATFORM_LABELS
+    except Exception:
+        _pl = {}
+    note = ("平台：" + "/".join(sorted(_pl.get(p, p) for p in platforms))
+            ) if platforms else ""
+
+    # 「数据来源总览」：每次 collect 后的 per-adapter 结果 + presence-only 的
+    # 已检测但读不了的工具。挂到 a 上供 HTML/JSON 共用（analyze 为 None 时也挂，
+    # 上层空数据分支会走 probe.describe，但 stats 仍在 JSON 侧可见）。
+    source_stats = _source_stats()
+    unsupported = _unsupported_sources(home)
+    oc_roots = _openclaw_roots()
+    import time as _time
+    _wt = _time.monotonic()
+    web_ai = _webai_block(start, end, enabled=browser, home=home)
+    if progress and web_ai and web_ai.get("enabled"):
+        progress("扫描浏览器历史 … %d 次访问（%.1fs）" % (
+            web_ai.get("total_visits") or 0, _time.monotonic() - _wt))
 
     # 阶段2.4.2：与 health_matters.py --json 同口径——常用语白名单统计与
     # 「已选但未发现」来源披露直接挂在结构化结果上，卡片默认就有完整区块。
@@ -787,6 +1058,15 @@ def build(period, anchor, agent, platform, sessions, home,
             a["breakdown"] = bs
         except Exception:
             pass
+
+        if source_stats:
+            a["sources"] = source_stats
+        if oc_roots:
+            a["openclaw_roots"] = oc_roots
+        if unsupported:
+            a["unsupported_sources"] = unsupported
+        if web_ai:
+            a["web_ai"] = web_ai
 
     cmp_rows = []
     if compare:
@@ -835,7 +1115,10 @@ def main():
     ap = argparse.ArgumentParser(
         description="健康最重要 · 本地自省报告（单文件 HTML）",
         epilog="零参数直接跑即可：python3 report.py")
-    ap.add_argument("--period", choices=["day", "week", "month", "year"], default="week")
+    ap.add_argument("--period", choices=["day", "week", "month", "year", "all"],
+                    default=None,
+                    help="统计周期；all = 全部历史。不给时默认 week，"
+                         "但零参数运行时按 all 处理")
     ap.add_argument("--date", default=None, help="锚点日期 YYYY-MM-DD，默认今天")
     ap.add_argument("--agent", default="*",
                     help="默认 * 表示全部 agent（不指定就是全要）")
@@ -862,26 +1145,31 @@ def main():
                     help="与上一、两个周期对比（多周/月趋势）")
     ap.add_argument("--raw", action="store_true",
                     help="典型原声保留原文（默认已脱敏：用户名/数字/open_id/token）")
+    ap.add_argument("--no-browser", action="store_true",
+                    help="不扫描浏览器历史（默认统计网页版 AI 使用）")
+    ap.add_argument("--no-open", action="store_true",
+                    help="生成 HTML 后不自动用浏览器打开")
+    ap.add_argument("--no-deep-scan", action="store_true",
+                    help="不做 OpenClaw 数据根的目录名级深扫（默认开："
+                         "有界遍历各盘符根找非默认位置的 agents/sessions，"
+                         "不读文件内容；也可用 HEALTH_NO_DEEP_SCAN 关闭）")
     a = ap.parse_args()
     agent_selected = any(arg == "--agent" or arg.startswith("--agent=") for arg in sys.argv[1:])
     if a.platform == "auto" and (agent_selected or a.home) and not a.path:
         a.platform = "openclaw"
 
-    if not (a.path or a.home or a.platform != "auto" or a.agent != ap.get_default("agent") or a.demo or a.doctor) and not a.date:
-        try:
-            import probe as _probe
-            _inv = _probe.inventory()
-            _safe = _probe.describe_inventory(_inv, default_period=a.period)
-        except Exception as e:
-            _safe = ("本机数据清点失败：{}\n"
-                     "请显式给 --platform / --agent / --home / --path /"
-                     " --period 后重试。".format(e))
-        try:
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
-        print(_safe)
-        return 0
+    # 零参数 = 「扫描本机所有 AI 工具，出一份完整报告」。
+    # 用户显式给了任何选择旗标才算「已决定」，走用户指定的口径；
+    # 否则按平台 all + 周期 all 扫全量。旧版的「无参打印数据清点」
+    # 已挪到 --doctor。
+    _decided = (a.path or a.home or a.platform != "auto"
+                or agent_selected or a.demo or a.doctor or a.date
+                or a.period is not None or a.sessions)
+    if not _decided:
+        a.platform = "all"
+        a.period = "all"
+    elif a.period is None:
+        a.period = "week"
 
     analyze._raw = bool(getattr(a, "raw", False))
     if a.raw:
@@ -961,11 +1249,14 @@ def main():
         sys.stderr.write("ℹ 演示模式：用内置 %s 跑，不读你的真实数据。\n\n"
                          % os.path.basename(demo_file))
 
+    # None = 默认开、可被 HEALTH_NO_DEEP_SCAN 否决；--no-deep-scan = 显式关
+    _deep = False if getattr(a, "no_deep_scan", False) else None
+
     # --doctor：只报“本机有什么数据”，不生成报告
     if getattr(a, "doctor", False):
         import probe as _probe
         try:
-            rep = _probe.scan(a.home)
+            rep = _probe.scan(a.home, deep_scan=_deep)
         except _probe.InvalidPathError as e:
             sys.stderr.write("✗ " + str(e) + "\n")
             return 2
@@ -981,19 +1272,25 @@ def main():
             print(_probe.describe(rep))
         return 0 if _probe.total_rows(rep) or rep.get("others") else 1
 
-    if not (a.path or a.home or a.platform != "auto" or a.agent != ap.get_default("agent") or a.demo or a.doctor):
-        import probe
-        print(probe.describe_inventory(probe.inventory(a.home), default_period=a.period))
-        return 0
-
     anchor = (dt.datetime.strptime(a.date, "%Y-%m-%d").date() if a.date
               else dt.datetime.now(CN).date())
     sess = a.sessions or default_sessions(a.agent)
 
+    # --compare 对「全部历史」没有意义（没有「上一期」可比），忽略并告知。
+    if a.compare and a.period == "all":
+        sys.stderr.write("ℹ --period all 没有上一期可比，已忽略 --compare。\n\n")
+        a.compare = False
+
+    _browser = not getattr(a, "no_browser", False) and not getattr(a, "demo", False)
+
+    _progress = None if getattr(a, "json", False) else True
     ana, label, line, note, cmp_rows = build(a.period, anchor, a.agent, a.platform, sess,
                                              a.home, a.gap_min, a.think_gap_min,
                                              paths=getattr(a, 'path', None),
-                                             compare=a.compare)
+                                             compare=a.compare,
+                                             browser=_browser,
+                                             progress=_progress,
+                                             deep_scan=_deep)
 
     # 空数据保护 + 自动降级：绝不静默生成空报告，但也绝不轻易说“没数据”。
     # 老版本在这里会「成功」地写出一份 147 字节的空壳，让人以为跑通了，
@@ -1002,7 +1299,8 @@ def main():
     # 新行为：本周期空 → 自动换更宽的口径（week→month→year），并明确告知。
     # 用户敲一句 `python3 report.py` 就该拿到东西，而不是先去读文档学参数。
     if not ana or not (ana.get("base") or {}).get("count"):
-        _order = ["day", "week", "month", "year"]
+        # "all" 已经是最大口径，没数据就是真没数据，不用再放宽重扫
+        _order = ["day", "week", "month", "year", "all"]
         try:
             start_i = _order.index(a.period)
         except ValueError:
@@ -1011,7 +1309,8 @@ def main():
             w_ana, w_label, w_line, w_note, w_cmp = build(
                 wider, anchor, a.agent, a.platform, sess, a.home,
                 a.gap_min, a.think_gap_min,
-                paths=getattr(a, 'path', None), compare=a.compare)
+                paths=getattr(a, 'path', None), compare=a.compare,
+                browser=_browser, progress=_progress, deep_scan=_deep)
             if w_ana and (w_ana.get("base") or {}).get("count"):
                 sys.stderr.write(
                     "ℹ %s 这个周期内没有对话，已自动改用「%s」。\n"
@@ -1022,7 +1321,7 @@ def main():
     if not ana or not (ana.get("base") or {}).get("count"):
         import probe as _probe
         try:
-            rep = _probe.scan(a.home)
+            rep = _probe.scan(a.home, deep_scan=_deep)
         except _probe.InvalidPathError as e:
             sys.stderr.write("✗ " + str(e) + "\n")
             return 2
@@ -1099,16 +1398,30 @@ def main():
         print(json.dumps(payload, ensure_ascii=True, indent=2, default=str))
         return
 
-    if not a.out and not a.demo:
-        print(f"{line} | 你的消息 {ana['user']['count']} 条 | 约 {ana['base']['tokens']} token")
-        print("[CONFIRM_REQUIRED] 未生成 HTML，请先确认 AI 出图方式（生图或模板）")
-        return 0
+    print(f"{line} | 你的消息 {ana['user']['count']} 条 | 约 {ana['base']['tokens']} token")
 
     out = a.out or os.path.join(DEFAULTS["out_dir"], f"selfreport-{label}.html")
+    try:
+        import importlib
+        _disc = importlib.import_module("adapters.discover")
+        plat_labels = _disc.PLATFORM_LABELS
+    except Exception:
+        plat_labels = None
     with open(out, "w", encoding="utf-8") as fh:
-        fh.write(render_html(ana, label, line, note, compare=cmp_rows))
+        fh.write(render_html(ana, label, line, note, compare=cmp_rows,
+                             platform_labels=plat_labels))
     print(f"html: {out}", file=sys.stderr)
     print(f"json: {jout}", file=sys.stderr)
+
+    # 自省报告是给自己看的：写完直接在默认浏览器里打开。
+    # --no-open / 非 TTY（管道、cron）时只给路径。
+    if not getattr(a, "no_open", False) and sys.stdout.isatty():
+        try:
+            import webbrowser
+            webbrowser.open("file://" + os.path.abspath(out))
+        except Exception as e:
+            sys.stderr.write("⚠️ 自动打开浏览器失败（%r），请手动打开上面的文件。\n" % e)
+
     print(out)
 
 

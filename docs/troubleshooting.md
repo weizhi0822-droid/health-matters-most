@@ -28,8 +28,8 @@
 - **动作**：改成 `--date 2026-10-22` 重新跑。不需要用户介入。
 
 ### E102 · `--platform` 不在白名单
-- **看到**：`✗ 未知 --platform：xxx（可选：openclaw, claude-code, codex, gemini-cli, cursor, generic）` → exit=2
-- **实际**：白名单见 `KNOWN_PLATFORMS`；`auto` / `all` / 逗号分隔多值都接受。
+- **看到**：`✗ 未知 --platform：xxx（可选：auto, all, openclaw, claude-code, codex, gemini-cli, cursor, generic, antigravity, opencode, cline, roo-code, zcode, devin, deepseek, workbuddy, codebuddy, qoder）` → exit=2
+- **实际**：白名单见 `KNOWN_PLATFORMS`；`auto` / `all` / 逗号分隔多值都接受。v3.0 无参数运行时等价于 `all` + `--period all`。
 - **动作**：① 把 `xxx` 换成可选值之一重跑；② 或者去掉 `--platform` 让它自动探测。**不要**为了让 `xxx` 「看起来合法」去改 `KNOWN_PLATFORMS`。
 
 ### E103 · `--path` 指向不存在的目录/文件

@@ -4,9 +4,9 @@
 > 本文件定义：**给什么数据、有哪几套风格、配哪些文案、怎么用**。
 >
 > **v2.4 补充规格（已并入 docs/）：**
-> - [`docs/card-kit-v2.2-spec.md`](docs/card-kit-v2.2-spec.md) — HTML 渲染 6 区块契约与确认流
-> - [`docs/image-gen-design-spec.md`](docs/image-gen-design-spec.md) — A–H 版式与主题完整设计
-> - [`docs/agents-patch.md`](docs/agents-patch.md) — AGENTS/README 集成补丁
+> - [`docs/dev/card-kit-v2.2-spec.md`](docs/dev/card-kit-v2.2-spec.md) — HTML 渲染 6 区块契约与确认流
+> - [`docs/dev/image-gen-design-spec.md`](docs/dev/image-gen-design-spec.md) — A–H 版式与主题完整设计
+> - [`docs/dev/agents-patch.md`](docs/dev/agents-patch.md) — AGENTS/README 集成补丁
 > - 分享卡「本周常用语」只来自 `keywords.py` 预设白名单在同一 scope 事件上的统计，自动过滤单字假阳性与重叠双计；`card_html.py --ink-art` 仅嵌入 textless 装饰图作页眉背景，AI 不替代任何数据。
 
 ---

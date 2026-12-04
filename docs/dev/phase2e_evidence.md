@@ -33,7 +33,7 @@ Astra 阶段 2d 通过后给出阶段 2e 范围：
 |---|---|---|
 | HTTP Authorization Bearer / Basic | 3 | `Authorization: Bearer abc123xyz789SECRET` |
 | JWT 三段 | 1 | `eyJhbGciOiJIUzI1NiJ9.<payload>.<sig>` |
-| AWS Access Key ID | 2 | `AKIAI...PLE`、`ASIAIOSFODNN7EXAMPLE` |
+| AWS Access Key ID | 2 | `AKIAI...PLE`、`ASIAIO...EXAMPLE` |
 | AWS Secret Access Key | 1 | `aws_secret_access_key=wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY` |
 | GitHub PAT | 4 | `ghp_...` `gho_...` `ghs_...` `ghr_...` |
 | GitLab PAT | 1 | `glpat-...` |

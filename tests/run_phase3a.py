@@ -93,7 +93,7 @@ def main():
             "agent-manifest.json",
             os.path.join("docs", "adapter-protocol.md"),
             os.path.join("docs", "troubleshooting.md"),
-            os.path.join("docs", "canonical-event-identity.md"),
+            os.path.join("docs", "dev", "canonical-event-identity.md"),
         ]
         bodies = {}
         for rel in required:
@@ -337,7 +337,7 @@ def main():
         # ============================================================
         print("\n== CHECKOUT-IDENTITY.md mentions phase3a ==")
         try:
-            co = read_utf8(os.path.join(ROOT, "tests", "CHECKOUT-IDENTITY.md"))
+            co = read_utf8(os.path.join(ROOT, "docs", "dev", "CHECKOUT-IDENTITY.md"))
             check("CHECKOUT-IDENTITY mentions phase3a",
                   "phase3a" in co or "3a" in co.lower(),
                   "not updated yet (will pass after we refresh it)")

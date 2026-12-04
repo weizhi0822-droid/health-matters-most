@@ -531,9 +531,10 @@ def main():
         leak_html = [s for s in LEAK_SUBSTRINGS if s in doc]
         check("HTML no synthetic leak substrings",
               not leak_html, "leak=%r" % leak_html[:5])
-        path_leak = [p for p in (ch2, os.path.join(ch2, "agents"),
-                                 "sid-CC.jsonl", "sid-DD.jsonl",
-                                 sdir2)
+        # v3.0：数据来源总览的 OpenClaw 数据根小表**有意**展示根路径（让用户
+        # 看见每份数据来自哪里），不再算泄漏；但会话文件名等正文级来源
+        # 信息仍不许出现在 HTML。
+        path_leak = [p for p in ("sid-CC.jsonl", "sid-DD.jsonl")
                      if p and p in doc]
         check("HTML no real source paths",
               not path_leak, "path leak=%r" % path_leak[:3])

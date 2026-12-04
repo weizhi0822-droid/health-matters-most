@@ -1,6 +1,6 @@
 [project]
 name = "health-matters-most"
-version = "2.4.2"
+version = "3.0.0"
 description = "统计人的消耗而不是 AI 的消耗：本地自省报告 + 分享卡片"
 readme = "README.md"
 license = { text = "MIT" }
@@ -30,9 +30,9 @@ packages = ["adapters"]
 "share/health-matters-most/examples"  = ["examples/demo-chat.jsonl"]
 "share/health-matters-most/docs"      = [
     "docs/adapter-protocol.md",
-    "docs/agents-patch.md",
-    "docs/canonical-event-identity.md",
-    "docs/card-kit-v2.2-spec.md",
-    "docs/image-gen-design-spec.md",
+    "docs/dev/agents-patch.md",
+    "docs/dev/canonical-event-identity.md",
+    "docs/dev/card-kit-v2.2-spec.md",
+    "docs/dev/image-gen-design-spec.md",
     "docs/troubleshooting.md",
 ]

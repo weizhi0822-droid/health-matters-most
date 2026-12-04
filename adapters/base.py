@@ -218,6 +218,11 @@ RUNTIME_INJECTED_PREFIXES = (
     # OpenClaw 子任务/后台任务回执：以 user 角色落盘但绝非真人输入
     "A background task completed.",
     "A background task failed.",
+    # 机器压缩摘要：以 user 角色落盘的上下文续传摘要，不是人敲的字
+    "<cb_summary>",
+    "<conversation_history_summary>",
+    "Summary of the conversation so far",
+    "This session is being continued from a previous conversation",
 )
 
 # 兼容旧引用：原 SYSTEM_PREFIXES 名字保留
