@@ -186,7 +186,7 @@
 
     /* === STYLE G: Midnight Vinyl Disc === */
     .vinyl-disc {
-      display: none; position: absolute; top: -64px; right: -64px; width: 280px; height: 280px;
+      display: none; position: absolute; top: -80px; right: -80px; width: 240px; height: 240px;
       border-radius: 50%; background: repeating-radial-gradient(circle at center, #141824 0px, #141824 6px, #242c42 7px, #141824 9px);
       border: 6px solid var(--border); z-index: 1; opacity: 0.55; pointer-events: none;
     }
@@ -195,6 +195,8 @@
       width: 82px; height: 82px; border-radius: 50%; background: var(--accent); border: 14px solid var(--card-bg);
     }
     .poster[data-style="G"] .vinyl-disc { display: block; }
+    .poster[data-style="G"] .header { padding-right: 176px; }
+    .poster[data-style="G"] .brand-title { font-size: 37px; }
 
     /* === STYLE H: Botanical Soft Calm === */
     .poster[data-style="H"] .hero, .poster[data-style="H"] .vital-card, .poster[data-style="H"] .leverage-card, .poster[data-style="H"] .rhythm-box {
@@ -381,7 +383,7 @@
               <div class="edition-banner" id="edition-banner">☕ 辛苦了 · 特调安神限定版</div>
               <div class="fortune-top" id="fortune-chip">✨ 今日宜：合盖喝杯温水</div>
             </div>
-            <h1 class="brand-title">我的 AI 使用周报</h1>
+            <h1 class="brand-title" id="brand-title">我的 AI 使用报告</h1>
             <div class="brand-sub" id="period-line">统计周期：2026-W47 · 已识别 5 个本地 AI Agent</div>
             <div class="scope-line" id="scope-line"></div>
           </div>
@@ -397,7 +399,7 @@
 
         <section class="hero">
           <div>
-            <div class="hero-label">本周期累计消耗「人类 Token」</div>
+            <div class="hero-label" id="hero-label">本期累计消耗「人类 Token」</div>
             <div>
               <span class="hero-number" id="hero-tokens">186,420</span>
               <span class="hero-unit">TOKENS</span>
@@ -440,7 +442,7 @@
           <div class="vital-card">
             <div class="vital-label">最高频喂 Prompt 时段</div>
             <div class="vital-value" id="vital-peak">22:00–23:00</div>
-            <div class="vital-sub">全天注意力最集中窗口</div>
+            <div class="vital-sub">统计窗口内注意力最集中时段</div>
           </div>
           <div class="vital-card">
             <div class="vital-label">最长连续连坐时长</div>
@@ -470,7 +472,7 @@
         <section class="rx-wrap">
           <div class="prescription">
             <div class="rx-top">
-              <span class="rx-label">RX · 今日小惊喜处方</span>
+              <span class="rx-label" id="rx-label">RX · 本期小惊喜处方</span>
               <span class="chip" id="catchphrase-chip">口头禅：「先跑通再说」</span>
             </div>
             <div class="rx-text" id="rx-text">AI 算力可以无限续杯，但你不可再生。今晚 23:00 前把最后一个 PR 交给明天的自己。</div>
@@ -735,6 +737,12 @@
     function renderAll() {
       const s = REPORT_DATA.summary || {};
       const h = REPORT_DATA.health || {};
+      const cardMeta = REPORT_DATA.meta || {};
+      const periodNoun = cardMeta.period_noun || "本期";
+
+      document.getElementById("brand-title").textContent = cardMeta.report_title || "我的 AI 使用报告";
+      document.getElementById("hero-label").textContent = `${periodNoun}累计消耗「人类 Token」`;
+      document.getElementById("rx-label").textContent = `RX · ${periodNoun}小惊喜处方`;
 
       document.getElementById("period-line").textContent =
         `统计周期：${REPORT_DATA.period_label} · 已识别 ${s.active_agents_count || 0} 个本地 AI Agent`;
@@ -863,7 +871,7 @@
         if (!terms.length) { el.hidden = true; return; }
         el.hidden = false;
         const title = document.createElement("strong");
-        title.textContent = "本周常用语";
+        title.textContent = `${periodNoun}常用语`;
         el.appendChild(title);
         terms.slice(0, 6).forEach(t => {
           const c = document.createElement("span");

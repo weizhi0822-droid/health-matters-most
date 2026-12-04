@@ -36,6 +36,81 @@ THEMES = ("auto", "warm", "midnight", "starlight", "morandi", "cyber",
           "forest", "matcha", "sunset", "peach", "lavender")
 STYLES = ("auto",) + tuple("ABCDEFGH")
 
+CN = dt.timezone(dt.timedelta(hours=8))
+
+_PERIOD_DISPLAY = {
+    "day": ("今日", "我的 AI 使用日报"),
+    "week": ("本周", "我的 AI 使用周报"),
+    "month": ("本月", "我的 AI 使用月报"),
+    "custom": ("本期", "我的 AI 使用报告"),
+}
+
+
+def _date_only(value: Any) -> Optional[dt.date]:
+    try:
+        return dt.date.fromisoformat(str(value)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _period_display(raw: Dict[str, Any], label: str) -> Dict[str, str]:
+    """按统计窗口判断日报/周报/月报/报告。
+
+    以实际 range 为准（rolling 30 天也是月报），同时兼容显式 period
+    和常见标签格式；无法归入 1/7/28–31 天的自定义窗口一律叫「报告」。
+    """
+    kind = str(raw.get("period") or "").strip().lower()
+    if kind not in _PERIOD_DISPLAY:
+        kind = ""
+    days = None
+    rng = raw.get("range")
+    if isinstance(rng, list) and len(rng) == 2:
+        start, end = _date_only(rng[0]), _date_only(rng[1])
+        if start and end:
+            days = (end - start).days + 1
+    if not kind:
+        if days == 1:
+            kind = "day"
+        elif days == 7 or re.fullmatch(r"\d{4}-W\d{2}", label or ""):
+            kind = "week"
+        elif (days is not None and 28 <= days <= 31) or re.fullmatch(r"\d{4}-\d{2}", label or ""):
+            kind = "month"
+        else:
+            kind = "custom"
+    noun, title = _PERIOD_DISPLAY[kind]
+    return {"kind": kind, "noun": noun, "title": title, "days": str(days or "")}
+
+
+def _parse_card_datetime(value: Any) -> Optional[dt.datetime]:
+    """解析报告里的 ISO 时间并统一折算到 GMT+8；无日期时间的输入返回 None。"""
+    if isinstance(value, dt.datetime):
+        parsed = value
+    else:
+        txt = str(value or "").strip()
+        if not re.search(r"[T ]\d{1,2}:\d{2}", txt):
+            return None
+        try:
+            parsed = dt.datetime.fromisoformat(txt.replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=CN)
+    return parsed.astimezone(CN)
+
+
+def _human_hhmm(value: Any) -> Optional[str]:
+    parsed = _parse_card_datetime(value)
+    return parsed.strftime("%H:%M") if parsed else None
+
+
+def _generated_at_text(value: Any) -> str:
+    parsed = _parse_card_datetime(value)
+    if parsed:
+        return parsed.strftime("%Y-%m-%d %H:%M")
+    if value:
+        return str(value)
+    return dt.datetime.now(CN).strftime("%Y-%m-%d %H:%M")
+
 # 平台 id → 卡片徽章上给人看的名字（与 adapters.discover.PLATFORM_LABELS 同口径，
 # 这里独立一份避免 import 链把 sqlite 适配器拉进纯渲染路径）
 PLATFORM_BADGE_LABELS = {
@@ -93,7 +168,8 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
         raw = {**raw, "human": merged}
     human = raw.get("human") if isinstance(raw.get("human"), dict) else {}
     period_label = raw.get("label") or raw.get("date") or raw.get("period_label") or raw.get("period") or "本期"
-    generated_at = raw.get("generated_at") or dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    period_display = _period_display(raw, str(period_label))
+    generated_at = _generated_at_text(raw.get("generated_at"))
 
     human_msgs = int(human.get("messages") or human.get("count") or raw.get("user_messages") or raw.get("human_messages") or 0)
     human_chars = int(human.get("chars") or raw.get("user_chars") or raw.get("human_chars") or 0)
@@ -150,8 +226,8 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
         h = max(range(24), key=lambda i: by_hour_raw[i])
         peak_hour = f"{h:02d}:00–{(h + 1) % 24:02d}:00"
     if peak_hour is None:
-        span_last = human.get("span_last") or human.get("latest_time")
-        peak_hour = f"最晚 {span_last}" if span_last else None
+        span_last_hm = _human_hhmm(human.get("span_last") or human.get("latest_time"))
+        peak_hour = f"最晚一次 {span_last_hm}" if span_last_hm else None
 
     # 人/机时长：思考分钟真实字段 human.think_min；AI 侧没有可靠分钟口径，
     # 用 ai_chars / 500 字每分钟估算阅读负担并明确标注 est。
@@ -209,7 +285,7 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
     grade_override = raw.get("grade")
     if score >= 85:
         level, tone = str(grade_override or "作息健康"), "healthy"
-        advice = "今天节奏很稳，AI 谢谢你，记得每小时起身活动 5 分钟。"
+        advice = f"{period_display['noun']}节奏很稳，AI 谢谢你，记得每小时起身活动 5 分钟。"
     elif score >= 65:
         level, tone = str(grade_override or "轻度透支"), "caution"
         advice = (
@@ -219,16 +295,17 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
         )
     else:
         level, tone = str(grade_override or "急需补觉"), "alert"
-        span_last_txt = human.get("span_last") or human.get("latest_time")
-        advice = (
-            f"都 {span_last_txt} 了还在喂 Prompt，早点睡，身体是自己的！"
-            if span_last_txt
-            else "深夜高强度对话已触发红灯！模型不睡觉不代表你不用睡，立刻合上电脑休息。"
-        )
+        span_last_txt = _human_hhmm(human.get("span_last") or human.get("latest_time"))
+        if span_last_txt and period_display["kind"] == "day":
+            advice = f"都 {span_last_txt} 了还在喂 Prompt，早点睡，身体是自己的！"
+        elif span_last_txt:
+            advice = f"最晚一次 {span_last_txt} 还在喂 Prompt，早点睡，身体是自己的！"
+        else:
+            advice = "深夜高强度对话已触发红灯！模型不睡觉不代表你不用睡，立刻合上电脑休息。"
 
     catchphrase = raw.get("top_catchphrase") or (raw.get("catchphrases", [None])[0] if isinstance(raw.get("catchphrases"), list) else None)
     if catchphrase:
-        advice = f"本期高频口头禅「{catchphrase}」——{advice}"
+        advice = f"{period_display['noun']}高频口头禅「{catchphrase}」——{advice}"
 
     think_min = think_min_raw
     books_equiv = round(human_tokens / 80000.0, 1)
@@ -280,6 +357,9 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
                          else (raw.get("platforms") if isinstance(raw.get("platforms"), list)
                                else None)),
             "period": raw.get("period") or raw.get("label") or None,
+            "period_kind": period_display["kind"],
+            "period_noun": period_display["noun"],
+            "report_title": period_display["title"],
             "range": raw.get("range") if isinstance(raw.get("range"), list) else None,
             "missing_sources": raw.get("missing_sources") if isinstance(raw.get("missing_sources"), list) else [],
             "scope": raw.get("scope") or raw.get("label") or raw.get("period") or None,

@@ -3,7 +3,7 @@
 > 别人统计 AI 用了多少，**我统计你被 AI 用了多少。**
 
 [![Python](https://img.shields.io/badge/python-3.8%2B-blue)]()
-[![Version](https://img.shields.io/badge/version-v3.0.0-brightgreen)]()
+[![Version](https://img.shields.io/badge/version-v3.0.1-brightgreen)]()
 [![核心零依赖](https://img.shields.io/badge/%E6%A0%B8%E5%BF%83%E9%9B%B6%E4%BE%9D%E8%B5%96-stdlib-green)]()
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![Local only](https://img.shields.io/badge/%E5%85%A8%E7%A8%8B%E6%9C%AC%E5%9C%B0-%E9%9B%B6%E4%B8%8A%E4%BC%A0-orange)]()
@@ -11,7 +11,7 @@
 **English:** [README.en.md](README.en.md)
 
 <p align="center">
-  <img src="docs/report-sample.png" width="760" alt="v3.0.0 自省报告分享卡示例（本地数据，已脱敏）">
+  <img src="docs/report-sample.png" width="760" alt="v3.0.1 自省报告分享卡示例（本地数据，已脱敏）">
 </p>
 
 它扫描这台电脑上**所有** AI 工具的本地会话记录——Claude Code、Codex、

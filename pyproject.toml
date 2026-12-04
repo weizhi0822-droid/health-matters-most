@@ -1,6 +1,6 @@
 [project]
 name = "health-matters-most"
-version = "3.0.0"
+version = "3.0.1"
 description = "统计人的消耗而不是 AI 的消耗：本地自省报告 + 分享卡片"
 readme = "README.md"
 license = { text = "MIT" }
