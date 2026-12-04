@@ -38,11 +38,13 @@ PY = sys.executable
 def run(cmd, cwd=ROOT, env=None, encoding=None):
     """跑一条命令，返回 (rc, stdout, stderr)。"""
     e = dict(os.environ)
+    e["PYTHONIOENCODING"] = "utf-8"
     if env:
         e.update(env)
-    # 关掉继承的 OPENCLAW_HOME/STATE_DIR 等线索，保证用例间隔离
-    for k in ("OPENCLAW_HOME", "OPENCLAW_STATE_DIR", "OPENCLAW_CONFIG_PATH"):
-        e.pop(k, None)
+    # 关掉继承的 OPENCLAW_* 线索，保证用例间隔离
+    for k in list(e):
+        if k.upper().startswith("OPENCLAW"):
+            e.pop(k, None)
     proc = subprocess.run(
         cmd, cwd=cwd, env=e, capture_output=True,
         text=True, encoding=encoding or "utf-8", errors="replace")
