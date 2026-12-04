@@ -141,7 +141,7 @@
     },
     "share_card_html": {
       "command": ["python", "card_html.py", "--input", "out/selfreport-<label>.json", "--html-out", "out/card-<label>.html", "--png-out", "out/card-<label>.png"],
-      "description_zh": "HTML 分享卡：10 主题（auto/warm/midnight/starlight/morandi/cyber/forest/matcha/sunset/peach/lavender）× 8 版式（auto/A–H）；未指定时按数据气质确定性选择，--seed 固定复现。v2.4.2 起 report --json 默认内嵌 terms/keywords/missing_sources/scope/breakdown，常用语+缺失来源+多Agent排行+24h节律+署名全部自动渲染，无需 --keywords/--missing-sources 手工补料。--ink-art 是 textless 装饰图（AI 生图产物）的可选页眉，opt-in 且仅在用户已确认出图时传。",
+      "description_zh": "HTML 分享卡：10 主题（auto/warm/midnight/starlight/morandi/cyber/forest/matcha/sunset/peach/lavender）× 8 版式（auto/A–H）；未指定时按数据气质确定性选择，--seed 固定复现。v2.4.2 起 report --json 默认内嵌 terms/keywords/missing_sources/scope/breakdown，常用语+缺失来源+多平台排行+24h节律+署名全部自动渲染，无需 --keywords/--missing-sources 手工补料。--ink-art 是 textless 装饰图（AI 生图产物）的可选页眉，opt-in 且仅在用户已确认出图时传。",
       "writes_artifacts": true
     },
     "local_server": {

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """v3.0.1 分享卡回归：周期标题/文案、黑胶版式避让、RX 时间口径。"""
 import datetime as dt
+import json
 import os
 import re
 import sys
@@ -97,8 +98,85 @@ def main():
        abs((now_cn - parsed_gen).total_seconds()) < 120,
        "generated=%r now_cn=%r" % (gen, now_cn))
 
-    sec("vinyl layout reserves decoration space")
+    sec("platform ranking names are safe real platform names")
+    polluted = fixture("2026-W49", ["2026-11-30", "2026-12-06"])
+    polluted["human"]["by_platform"] = {
+        "openclaw": {"tokens": 100, "messages": 8},
+        "OpenClaw · 家庭病历讨论标题": {"tokens": 50, "messages": 4},
+        "claude code": {"tokens": 30, "messages": 3},
+        r"C:\Users\AliceChen\.openclaw\agents\main\sessions\private-title": {"tokens": 20, "messages": 2},
+        "DESKTOP-HOST123": {"tokens": 10, "messages": 1},
+    }
+    p = card_html.normalize_report_payload(polluted)
+    names = [a["name"] for a in p["agents"]]
+    by_name = {a["name"]: a for a in p["agents"]}
+    ok("ranking uses display platform names, not AI Agent #N",
+       "OpenClaw" in names and "Claude Code" in names and
+       not any(x.startswith("AI Agent #") for x in names),
+       repr(names))
+    ok("polluted duplicate platform keys merge before ranking",
+       by_name.get("OpenClaw", {}).get("human_tokens") == 170,
+       repr(p["agents"]))
+    dumped = json.dumps(p, ensure_ascii=False)
+    ok("ranking path/session/user/host text never reaches card payload",
+       all(x not in dumped for x in (
+           "AliceChen", "private-title", "家庭病历", "DESKTOP-HOST123")),
+       repr(p["agents"]))
+    ok("unknown ranking source is labelled without echoing free text",
+       by_name.get("未知平台", {}).get("human_tokens") == 10,
+       repr(p["agents"]))
+
+    legacy = card_html.normalize_report_payload({
+        "label": "2026-W49",
+        "range": ["2026-11-30", "2026-12-06"],
+        "human": {"messages": 1, "chars": 1, "tokens": 1},
+        "agents": [
+            {"name": "OpenClaw · 会话标题", "human_tokens": 5, "share_pct": 50},
+            {"name": r"\\NAS01\share\claude-code\session", "human_tokens": 5, "share_pct": 50},
+        ],
+    })
+    legacy_names = [a["name"] for a in legacy["agents"]]
+    ok("legacy agent list is canonicalized before display",
+       legacy_names == ["OpenClaw", "Claude Code"], repr(legacy_names))
+
+    sec("v3.0.1 layouts/themes actually enabled")
     template = open(os.path.join(ROOT, "templates", "share_card.html"), encoding="utf-8").read()
+    for theme in ("midnight", "starlight", "cyber"):
+        ok("theme %s enabled in template JS" % theme,
+           '"%s"' % theme in re.search(r"const ALL_THEMES = \[[\s\S]*?\];", template).group(0) and
+           'id="th-%s"' % theme in template,
+           theme)
+    ok("style E button visible and no forced A fallback",
+       'id="st-E" hidden' not in template and 'if (s === "E") s = "A"' not in template,
+       "E hidden/fallback still present")
+    ok("style C has real midnight-radio visual treatment",
+       '.poster[data-style="C"] .hero' in template and 'STYLE C: Midnight Radio' in template,
+       "style C CSS missing")
+    ok("random surprise stays on light themes by default",
+       "const LIGHT_THEMES" in template and "pick(LIGHT_THEMES)" in template,
+       "LIGHT_THEMES/pick missing")
+    ok("long rolling range compacted for stamp/barcode",
+       "function compactPeriodLabel" in template and "compactPeriodLabel(REPORT_DATA.period_label" in template,
+       "compact helper missing")
+    ok("style B stamp replaces the hidden status pill instead of overlapping it",
+       '.poster[data-style="B"] .status-badge { opacity: 0; }' in template and
+       '.poster[data-style="B"] .scope-line { padding-right: 176px; }' in template and
+       template.index('class="doctor-stamp"') < template.index('class="header"'),
+       "B stamp/pill overlap guard missing")
+    ok("scope platforms wrap as whole spans, not mid-name",
+       "scope-platform" in template and "white-space: nowrap" in template,
+       "scope-platform wrapping rules missing")
+    ok("scope disclosure uses the full header width for long real-platform lists",
+       ".scope-line { display: flex; flex: 0 0 100%; order: 3;" in template and
+       template.index('class="scope-line"') > template.index('class="status-badge"'),
+       "scope line is still squeezed into the title column")
+    ok("card copy uses platform and honest reading-burden wording",
+       "个本地 AI Agent" not in template and "多 Agent 人类 Token" not in template and
+       "人机杠杆率" not in template and "AI 替你跑的活" not in template and
+       "阅读/思考比" in template and "AI 回复阅读负担" in template,
+       "stale Agent/leverage wording remains")
+
+    sec("vinyl layout reserves decoration space")
     width_m = re.search(r"\.vinyl-disc\s*\{[\s\S]*?width:\s*(\d+)px", template)
     right_m = re.search(r"\.vinyl-disc\s*\{[\s\S]*?right:\s*(-?\d+)px", template)
     pad_m = re.search(r'\.poster\[data-style="G"\]\s+\.header\s*\{\s*padding-right:\s*(\d+)px', template)

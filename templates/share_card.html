@@ -157,6 +157,16 @@
       content: ""; position: absolute; inset: 0; background: var(--card-bg); opacity: 0.85; z-index: 1; pointer-events: none;
     }
 
+    /* === STYLE C: Midnight Radio === */
+    .poster[data-style="C"] .hero { position: relative; overflow: hidden; padding-bottom: 50px; }
+    .poster[data-style="C"] .hero::after {
+      content: ""; position: absolute; left: 34px; right: 34px; bottom: 16px; height: 20px;
+      background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 13px);
+      border-radius: 999px; opacity: 0.22; pointer-events: none;
+    }
+    .poster[data-style="C"] .hero-number { text-shadow: 3px 3px 0 var(--accent-soft); }
+    .poster[data-style="C"] .rhythm-box { border-width: 2.5px; border-style: double; }
+
     /* === STYLE D: Washi Tape Journal === */
     .washi-tape {
       display: none; position: absolute; top: 18px; left: 50%; transform: translateX(-50%) rotate(-1.5deg);
@@ -167,10 +177,17 @@
     .poster[data-style="D"] .hero, .poster[data-style="D"] .vital-card { border-style: dashed; border-width: 2px; }
 
     /* === STYLE E: Bold Constructivist === */
-    .poster[data-style="E"] .hero { background: var(--text-primary); color: var(--card-bg); border-color: var(--text-primary); }
+    .poster[data-style="E"] { border: 5px solid var(--text-primary); border-radius: 0; }
+    .poster[data-style="E"]::before { height: 18px; }
+    .poster[data-style="E"] .hero { background: var(--text-primary); color: var(--card-bg); border-color: var(--text-primary); border-radius: 0; }
     .poster[data-style="E"] .hero-label, .poster[data-style="E"] .hero-fun, .poster[data-style="E"] .mini-stat-lbl { color: var(--card-bg); opacity: 0.8; }
     .poster[data-style="E"] .hero-number, .poster[data-style="E"] .mini-stat-val { color: var(--card-bg); }
     .poster[data-style="E"] .hero-unit { color: var(--warn); }
+    .poster[data-style="E"] .vital-card, .poster[data-style="E"] .leverage-card,
+    .poster[data-style="E"] .rhythm-box, .poster[data-style="E"] .prescription,
+    .poster[data-style="E"] .barcode-box { border-radius: 0; border-width: 2.5px; }
+    .poster[data-style="E"] .brand-title { font-size: 44px; letter-spacing: -0.035em; }
+    .poster[data-style="E"] .section-title { letter-spacing: 0.02em; }
 
     /* === STYLE F: Convenience Store Thermal Receipt === */
     .poster[data-style="F"] {
@@ -213,6 +230,7 @@
     }
     .poster[data-style="B"] .doctor-stamp { display: flex; }
     .poster[data-style="B"] .status-badge { opacity: 0; }
+    .poster[data-style="B"] .scope-line { padding-right: 176px; }
     .stamp-top { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; }
     .stamp-main { font-size: 25px; font-weight: 900; margin: 4px 0; border-top: 2px solid var(--stamp); border-bottom: 2px solid var(--stamp); padding: 2px 8px; }
     .stamp-sub { font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
@@ -231,16 +249,17 @@
       padding: 5px 14px; border-radius: 999px;
     }
 
-    .header { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 18px; border-bottom: 2px solid var(--border); }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; column-gap: 22px; row-gap: 8px; padding-bottom: 18px; border-bottom: 2px solid var(--border); }
+    .header-main { min-width: 0; flex: 1; }
     .brand-title { font-size: 40px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.12; }
     .brand-sub { margin-top: 6px; font-size: 18px; color: var(--text-secondary); }
-    .status-badge { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+    .status-badge { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; flex-shrink: 0; }
     .pill { padding: 9px 20px; border-radius: 999px; font-size: 19px; font-weight: 800; }
     .pill.healthy { background: var(--healthy-soft); color: var(--healthy); }
     .pill.caution { background: var(--warn-soft); color: var(--warn); }
     .pill.alert   { background: var(--alert-soft); color: var(--alert); }
 
-    .battery-wrap { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 15px; color: var(--text-secondary); font-weight: 700; }
+    .battery-wrap { display: flex; align-items: center; gap: 10px; font-family: var(--font-mono); font-size: 15px; color: var(--text-secondary); font-weight: 700; white-space: nowrap; }
     .battery { width: 68px; height: 24px; border: 2.5px solid var(--text-secondary); border-radius: 6px; padding: 3px; position: relative; display: flex; }
     .battery::after { content: ""; position: absolute; right: -7px; top: 5px; width: 4px; height: 10px; background: var(--text-secondary); border-radius: 0 2px 2px 0; }
     .bat-fill { height: 100%; border-radius: 2px; background: var(--warn); }
@@ -308,14 +327,15 @@
     .barcode-id { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); letter-spacing: 0.08em; }
 
     /* 本周常用语 chips：来自 keywords.py 预设白名单，不含原文 */
-    .weekly-terms { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 18px; font-weight: 700; }
-    .weekly-terms .chip { font-size: 16px; }
+    .weekly-terms { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 17px; font-weight: 700; }
+    .weekly-terms .chip { font-size: 15px; padding-left: 9px; padding-right: 9px; }
     .weekly-terms .section-note { margin-left: auto; font-weight: 500; }
     .weekly-terms-empty { font-size: 15px; color: var(--text-muted); font-weight: 500; }
 
     /* 周期/范围/缺失来源 说明行（统计口径披露） */
-    .scope-line { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; font-size: 14px; color: var(--text-muted); }
+    .scope-line { display: flex; flex: 0 0 100%; order: 3; flex-wrap: wrap; gap: 5px 14px; align-items: baseline; font-size: 13.5px; color: var(--text-muted); }
     .scope-line .scope-src { font-weight: 700; color: var(--text-secondary); }
+    .scope-line .scope-platform { white-space: nowrap; }
     .scope-line .scope-missing { color: var(--warn); }
 
     /* 项目署名：独立于数据来源标注，常驻 */
@@ -348,7 +368,7 @@
       <button class="ctrl-btn" onclick="setStyle('B')" id="st-B">B 体检红章</button>
       <button class="ctrl-btn" onclick="setStyle('C')" id="st-C">C 深夜电台</button>
       <button class="ctrl-btn" onclick="setStyle('D')" id="st-D">D 胶带手账</button>
-      <button class="ctrl-btn" onclick="setStyle('E')" id="st-E" hidden>E 构成海报</button>
+      <button class="ctrl-btn" onclick="setStyle('E')" id="st-E">E 构成海报</button>
       <button class="ctrl-btn" onclick="setStyle('F')" id="st-F">F 便利店小票</button>
       <button class="ctrl-btn" onclick="setStyle('G')" id="st-G">G 黑胶夜场</button>
       <button class="ctrl-btn" onclick="setStyle('H')" id="st-H">H 温室护眼</button>
@@ -362,6 +382,9 @@
       <button class="ctrl-btn" onclick="setTheme('sunset')" id="th-sunset">sunset</button>
       <button class="ctrl-btn" onclick="setTheme('peach')" id="th-peach">peach</button>
       <button class="ctrl-btn" onclick="setTheme('lavender')" id="th-lavender">lavender</button>
+      <button class="ctrl-btn" onclick="setTheme('midnight')" id="th-midnight">midnight</button>
+      <button class="ctrl-btn" onclick="setTheme('starlight')" id="th-starlight">starlight</button>
+      <button class="ctrl-btn" onclick="setTheme('cyber')" id="th-cyber">cyber</button>
     </div>
   </div>
 
@@ -378,14 +401,13 @@
 
         <header class="header">
           <div class="ink-art" id="ink-art" hidden></div>
-          <div>
+          <div class="header-main">
             <div class="top-badges">
               <div class="edition-banner" id="edition-banner">☕ 辛苦了 · 特调安神限定版</div>
               <div class="fortune-top" id="fortune-chip">✨ 今日宜：合盖喝杯温水</div>
             </div>
             <h1 class="brand-title" id="brand-title">我的 AI 使用报告</h1>
-            <div class="brand-sub" id="period-line">统计周期：2026-W47 · 已识别 5 个本地 AI Agent</div>
-            <div class="scope-line" id="scope-line"></div>
+            <div class="brand-sub" id="period-line">统计周期：2026-W47 · 已识别 5 个本地 AI 平台</div>
           </div>
           <div class="status-badge">
             <div class="pill caution" id="health-pill">轻度透支</div>
@@ -395,6 +417,7 @@
               <span id="bat-pct">65%</span>
             </div>
           </div>
+          <div class="scope-line" id="scope-line"></div>
         </header>
 
         <section class="hero">
@@ -420,8 +443,8 @@
 
         <section class="leverage-card">
           <div class="lev-head">
-            <span>人机能量天平：你烧的脑 vs AI 替你跑的活</span>
-            <span class="lev-tag" id="lev-ratio">人机杠杆率 1.88x</span>
+            <span>人机能量天平：你烧的脑 vs AI 回复阅读负担</span>
+            <span class="lev-tag" id="lev-ratio">阅读/思考比 1.88x</span>
           </div>
           <div class="lev-bar">
             <div class="lev-human" id="lev-human" style="width:35%"></div>
@@ -429,7 +452,7 @@
           </div>
           <div class="lev-legend">
             <span id="lev-human-txt">人类思考 485 min (35%)</span>
-            <span id="lev-ai-txt">AI 执行 910 min (65%)</span>
+            <span id="lev-ai-txt">AI 回复 ≈910 min 阅读量（估）(65%)</span>
           </div>
         </section>
 
@@ -453,7 +476,7 @@
 
         <section>
           <div class="section-head">
-            <div class="section-title">多 Agent 人类 Token 消耗排行</div>
+            <div class="section-title">多平台人类 Token 消耗排行</div>
             <div class="section-note">到底是谁最消耗你的注意力（Top 5）</div>
           </div>
           <div class="agent-list" id="agent-list"></div>
@@ -561,7 +584,8 @@
       "🎵 放一首慢歌，给大脑退烧"
     ];
 
-    const ALL_THEMES = ["warm","morandi","forest","matcha","sunset","peach","lavender"];
+    const LIGHT_THEMES = ["warm","morandi","forest","matcha","sunset","peach","lavender"];
+    const ALL_THEMES = [...LIGHT_THEMES, "midnight", "starlight", "cyber"];
     const ALL_STYLES = ["A","B","C","D","E","F","G","H"];
     const STATE = { theme: "warm", style: "A", anonymize: false, fortune: FORTUNES[0] };
 
@@ -638,7 +662,7 @@
     }
 
     function setStyle(s) {
-      if (s === "E") s = "A";
+      if (!ALL_STYLES.includes(s)) s = "A";
       STATE.style = s;
       document.getElementById("poster").setAttribute("data-style", s);
       ALL_STYLES.forEach(k => {
@@ -649,7 +673,7 @@
 
     function rollSurprise() {
       const mood = autoSelectByMood(REPORT_DATA);
-      setTheme(pick(ALL_THEMES));
+      setTheme(pick(LIGHT_THEMES));
       setStyle(pick(ALL_STYLES));
       STATE.fortune = pick(FORTUNES);
       document.getElementById("edition-banner").textContent = "🎁 随机盲盒限定款 · " + mood.banner.split("·")[0].trim();
@@ -707,6 +731,13 @@
 
     function fmtNum(n) { return Number(n || 0).toLocaleString("en-US"); }
 
+    function compactPeriodLabel(value) {
+      const s = String(value || "");
+      const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[~_](\d{4})-(\d{2})-(\d{2})$/);
+      if (m) return `${m[2]}-${m[3]}~${m[5]}-${m[6]}`;
+      return s;
+    }
+
     function renderAgents() {
       const listEl = document.getElementById("agent-list");
       listEl.innerHTML = "";
@@ -745,28 +776,43 @@
       document.getElementById("rx-label").textContent = `RX · ${periodNoun}小惊喜处方`;
 
       document.getElementById("period-line").textContent =
-        `统计周期：${REPORT_DATA.period_label} · 已识别 ${s.active_agents_count || 0} 个本地 AI Agent`;
+        `统计周期：${REPORT_DATA.period_label} · 已识别 ${s.active_agents_count || 0} 个本地 AI 平台`;
 
       // 统计口径行：周期/范围 + 数据来源 + 选中但未发现的来源（不静默丢弃）
       (function renderScope() {
         const el = document.getElementById("scope-line");
         if (!el) return;
         const m = REPORT_DATA.meta || {};
-        const srcs = (Array.isArray(m.platforms) && m.platforms.length)
-          ? m.platforms.join(" · ") : "未识别来源";
+        const srcs = (Array.isArray(m.platforms) && m.platforms.length) ? m.platforms : [];
         const missing = Array.isArray(m.missing_sources) ? m.missing_sources.filter(Boolean) : [];
-        const rng = (m.range && m.range.length === 2) ? `${m.range[0]} ~ ${m.range[1]}` : (m.period || REPORT_DATA.period_label || "");
-        let txt = `范围 ${rng} · 来源：${srcs}`;
         el.innerHTML = "";
         const base = document.createElement("span");
         base.className = "scope-src";
-        base.textContent = txt;
+        base.textContent = "来源：";
         el.appendChild(base);
+        if (!srcs.length) {
+          const none = document.createElement("span");
+          none.className = "scope-src";
+          none.textContent = "未识别来源";
+          el.appendChild(none);
+        }
+        srcs.forEach((platform, idx) => {
+          const item = document.createElement("span");
+          item.className = "scope-src scope-platform";
+          item.textContent = `${platform}${idx < srcs.length - 1 ? " ·" : ""}`;
+          el.appendChild(item);
+        });
         if (missing.length) {
-          const ms = document.createElement("span");
-          ms.className = "scope-missing";
-          ms.textContent = ` · 已选但未发现记录：${missing.join(" · ")}`;
-          el.appendChild(ms);
+          const label = document.createElement("span");
+          label.className = "scope-missing";
+          label.textContent = "已选但未发现记录：";
+          el.appendChild(label);
+          missing.forEach((platform, idx) => {
+            const item = document.createElement("span");
+            item.className = "scope-missing scope-platform";
+            item.textContent = `${platform}${idx < missing.length - 1 ? " ·" : ""}`;
+            el.appendChild(item);
+          });
         }
       })();
 
@@ -783,9 +829,10 @@
         }
       })();
 
+      const compactLabel = compactPeriodLabel(REPORT_DATA.period_label || "");
       document.getElementById("stamp-level").textContent = h.level || "体检完成";
-      document.getElementById("stamp-date").textContent = REPORT_DATA.period_label || "";
-      document.getElementById("barcode-id").textContent = `RX-${REPORT_DATA.period_label || "AUDIT"}`;
+      document.getElementById("stamp-date").textContent = compactLabel;
+      document.getElementById("barcode-id").textContent = `RX-${compactLabel || "AUDIT"}`;
 
       const pill = document.getElementById("health-pill");
       pill.textContent = h.level || "体检完成";
@@ -819,7 +866,7 @@
         document.getElementById("lev-ai-txt").textContent =
           aMinRaw == null ? "AI 回复 未统计" : `AI 回复 ≈${aMin} min 阅读量（估）(${aPct}%)`;
         document.getElementById("lev-ratio").textContent =
-          (hMinRaw == null || aMinRaw == null) ? "人机杠杆率 未统计" : `人机杠杆率 ${(aMin / Math.max(1, hMin)).toFixed(2)}x`;
+          (hMinRaw == null || aMinRaw == null) ? "阅读/思考比 未统计" : `阅读/思考比 ${(aMin / Math.max(1, hMin)).toFixed(2)}x`;
       }
 
       document.getElementById("vital-night").textContent = `${s.late_night_ratio ?? 0}%`;

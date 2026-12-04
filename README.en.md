@@ -11,7 +11,7 @@
 **中文:** [README.md](README.md)
 
 <p align="center">
-  <img src="docs/report-sample.png" width="760" alt="v3.0.1 self-report share card sample (redacted local data)">
+  <img src="docs/report-sample.png" width="760" alt="v3.0.1 self-report share card sample (local data; platform-only ranking)">
 </p>
 
 It scans **every** AI tool's local session logs on this computer — Claude Code,

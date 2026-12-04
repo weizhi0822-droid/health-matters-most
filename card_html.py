@@ -5,8 +5,8 @@ Health Matters Most — HTML Share Card Framework & Auto-Screenshotter (v2.2)
 Zero-image-model alternative to promptkit.py + image generation models:
 - Natively parses `health_matters.py --json` nested schema (`human.*`, `ai.*`, `platforms`, `grade`)
   as well as flat v2.2 summary JSONs.
-- Renders a 1080x1440 (3:4) standalone HTML share card supporting all 6 repo themes:
-  warm | midnight | morandi | cyber | forest | sunset
+- Renders a 1080x1440 (3:4) standalone HTML share card supporting 10 themes:
+  warm | morandi | forest | matcha | sunset | peach | lavender | midnight | starlight | cyber
 - Auto-captures a crisp 2x PNG via locally installed Playwright or headless Chrome/Chromium/Edge.
 """
 
@@ -121,6 +121,59 @@ PLATFORM_BADGE_LABELS = {
     "deepseek": "DeepSeek", "workbuddy": "WorkBuddy",
     "codebuddy": "CodeBuddy", "qoder": "Qoder",
 }
+
+_PLATFORM_ALIASES = {
+    label.lower(): key for key, label in PLATFORM_BADGE_LABELS.items()
+}
+_PLATFORM_ALIASES.update({
+    key.replace("-", " "): key for key in PLATFORM_BADGE_LABELS
+})
+
+
+def canonical_platform_key(value: Any) -> str:
+    """把排行来源归一成已知平台 id；无法确认时返回 unknown。
+
+    卡片排行只应显示平台维度。上游 v3 数据的 ``by_platform`` 键本来就是
+    平台 id，但旧版/手工 JSON 可能把会话标题、agent 名、路径或主机名塞进
+    name 字段。这里宁可归成「未知平台」，也不原样展示自由文本。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "unknown"
+    low = text.lower().strip()
+    compact = re.sub(r"[\s_]+", "-", low)
+    if low in PLATFORM_BADGE_LABELS:
+        return low
+    if compact in PLATFORM_BADGE_LABELS:
+        return compact
+    if low in _PLATFORM_ALIASES:
+        return _PLATFORM_ALIASES[low]
+    # 允许从「OpenClaw · 会话标题」这类污染字符串里提取确定的平台名；
+    # 必须按非字母数字边界匹配，避免把随意文本里的子串误认成平台。
+    for key in sorted(PLATFORM_BADGE_LABELS, key=len, reverse=True):
+        variants = {key, key.replace("-", " "), PLATFORM_BADGE_LABELS[key].lower()}
+        for variant in variants:
+            if re.search(r"(?<![a-z0-9])" + re.escape(variant) + r"(?![a-z0-9])", low):
+                return key
+    return "unknown"
+
+
+def platform_display_name(value: Any) -> str:
+    """排行徽章安全显示名；未知来源不回显原始字符串。"""
+    key = canonical_platform_key(value)
+    return PLATFORM_BADGE_LABELS.get(key, "未知平台")
+
+
+def _safe_platform_names(values: Any) -> List[str]:
+    """把平台列表转成去重后的安全显示名，顺序保持稳定。"""
+    out: List[str] = []
+    if not isinstance(values, list):
+        return out
+    for item in values:
+        name = platform_display_name(item)
+        if name not in out:
+            out.append(name)
+    return out
 
 
 def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
@@ -239,11 +292,10 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
     agents: List[Dict[str, Any]] = []
     raw_platforms = human.get("by_platform") or raw.get("by_platform") or raw.get("platforms") or raw.get("agents") or []
     if isinstance(raw_platforms, dict):
-        total_p = sum(
-            (v.get("tokens") or v.get("human_tokens") or v.get("tokens_est") or v.get("chars") or v.get("messages") or 0)
-            if isinstance(v, dict) else (v or 0)
-            for v in raw_platforms.values()
-        ) or 1
+        # 先按 canonical 平台 id 合并，再计算占比。这样即便旧输入把
+        # 「OpenClaw · 会话标题」和 openclaw 写成两行，也不会泄露自由文本
+        # 或把同一平台拆成两条排行。
+        merged_platforms: Dict[str, Dict[str, int]] = {}
         for pname, pval in raw_platforms.items():
             if isinstance(pval, dict):
                 tok = int(pval.get("tokens") or pval.get("human_tokens") or pval.get("tokens_est") or pval.get("chars") or pval.get("messages") or 0)
@@ -251,20 +303,34 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
             else:
                 tok = int(pval or 0)
                 msgs = tok
-            if tok > 0:
-                agents.append({
-                    "name": PLATFORM_BADGE_LABELS.get(pname, pname),
-                    "human_tokens": tok,
-                    "messages": msgs,
-                    "share_pct": round((tok / total_p) * 100.0, 1),
-                })
+            if tok <= 0:
+                continue
+            key = canonical_platform_key(pname)
+            slot = merged_platforms.setdefault(key, {"tokens": 0, "messages": 0})
+            slot["tokens"] += tok
+            slot["messages"] += msgs
+        total_p = sum(v["tokens"] for v in merged_platforms.values()) or 1
+        for key, vals in merged_platforms.items():
+            agents.append({
+                "name": PLATFORM_BADGE_LABELS.get(key, "未知平台"),
+                "human_tokens": vals["tokens"],
+                "messages": vals["messages"],
+                "share_pct": round((vals["tokens"] / total_p) * 100.0, 1),
+            })
         agents.sort(key=lambda x: x["human_tokens"], reverse=True)
     elif isinstance(raw_platforms, list):
         if raw_platforms and all(isinstance(x, str) for x in raw_platforms):
             # 只有平台名列表、没有分项统计 → 不均分假数字，留空让前端显示「未统计」
             agents = []
         else:
-            agents = [x for x in raw_platforms if isinstance(x, dict)]
+            agents = []
+            for item in raw_platforms:
+                if not isinstance(item, dict):
+                    continue
+                clean = dict(item)
+                clean["name"] = platform_display_name(
+                    item.get("platform") or item.get("id") or item.get("name"))
+                agents.append(clean)
 
     hourly = by_hour_raw if isinstance(by_hour_raw, list) and len(by_hour_raw) == 24 else None
 
@@ -354,8 +420,7 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
         # platforms 字段优先取上游真实分项，没有才退回显式给的 platforms 列表。
         "meta": {
             "platforms": ([a["name"] for a in agents] if agents
-                         else (raw.get("platforms") if isinstance(raw.get("platforms"), list)
-                               else None)),
+                         else (_safe_platform_names(raw.get("platforms")) or None)),
             "period": raw.get("period") or raw.get("label") or None,
             "period_kind": period_display["kind"],
             "period_noun": period_display["noun"],

@@ -11,7 +11,7 @@
 **English:** [README.en.md](README.en.md)
 
 <p align="center">
-  <img src="docs/report-sample.png" width="760" alt="v3.0.1 自省报告分享卡示例（本地数据，已脱敏）">
+  <img src="docs/report-sample.png" width="760" alt="v3.0.1 自省报告分享卡示例（本地数据，排行仅显示平台名）">
 </p>
 
 它扫描这台电脑上**所有** AI 工具的本地会话记录——Claude Code、Codex、
