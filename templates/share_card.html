@@ -337,6 +337,7 @@
     .scope-line .scope-src { font-weight: 700; color: var(--text-secondary); }
     .scope-line .scope-platform { white-space: nowrap; }
     .scope-line .scope-missing { color: var(--warn); }
+    .scope-line .scope-webai { flex: 0 0 100%; color: var(--text-secondary); }
 
     /* 项目署名：独立于数据来源标注，常驻 */
     .project-credit { width: 100%; color: var(--text-secondary); font-family: var(--font-sans); font-size: 14px; }
@@ -813,6 +814,14 @@
             item.textContent = `${platform}${idx < missing.length - 1 ? " ·" : ""}`;
             el.appendChild(item);
           });
+        }
+        const webAiHours = Number(m.web_ai_hours || 0);
+        if (webAiHours > 0) {
+          const web = document.createElement("span");
+          web.className = "scope-webai";
+          const hoursText = String(webAiHours).replace(/\.0$/, "");
+          web.textContent = `网页 AI 停留约 ${hoursText} 小时（站点访问估算）`;
+          el.appendChild(web);
         }
       })();
 

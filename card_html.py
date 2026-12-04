@@ -373,6 +373,21 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
     if catchphrase:
         advice = f"{period_display['noun']}高频口头禅「{catchphrase}」——{advice}"
 
+    # 网页版 AI 是独立的浏览器访问口径：只把估算停留小时交给模板单独披露，
+    # 不并入 Token、指令数、活跃时长或平台排行。
+    web_ai_raw = raw.get("web_ai")
+    if not web_ai_raw and isinstance(analysis, dict):
+        web_ai_raw = analysis.get("web_ai")
+    web_ai_hours = None
+    if isinstance(web_ai_raw, dict) and web_ai_raw.get("enabled"):
+        try:
+            web_visits = float(web_ai_raw.get("total_visits") or 0)
+            web_minutes = float(web_ai_raw.get("total_est_minutes") or 0)
+        except (TypeError, ValueError):
+            web_visits = web_minutes = 0.0
+        if web_visits > 0 and web_minutes > 0:
+            web_ai_hours = max(0.1, round(web_minutes / 60.0, 1))
+
     think_min = think_min_raw
     books_equiv = round(human_tokens / 80000.0, 1)
     fun_parts = []
@@ -427,6 +442,7 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
             "report_title": period_display["title"],
             "range": raw.get("range") if isinstance(raw.get("range"), list) else None,
             "missing_sources": raw.get("missing_sources") if isinstance(raw.get("missing_sources"), list) else [],
+            "web_ai_hours": web_ai_hours,
             "scope": raw.get("scope") or raw.get("label") or raw.get("period") or None,
         },
     }

@@ -14,18 +14,17 @@
   <img src="docs/report-sample.png" width="760" alt="v3.0.1 自省报告分享卡示例（本地数据，排行仅显示平台名）">
 </p>
 
-它扫描这台电脑上**所有** AI 工具的本地会话记录——Claude Code、Codex、
-Devin、DeepSeek、WorkBuddy、OpenCode、Antigravity、Gemini CLI、Qoder、
-ZCode、Cline、Roo Code、OpenClaw、Cursor，以及浏览器里的网页版 AI——
-离线算出一份**单文件 HTML 自省报告**：你为 AI 花了多少时间和注意力，
-其中多少是白花的。
+它扫描这台电脑上**已支持**的 AI 工具本地会话记录，并单独统计浏览器
+历史里已识别网页版 AI 的访问，离线算出一份**单文件 HTML 自省报告**：
+你为 AI 花了多少时间和注意力，其中多少是白花的。支持范围见下文，
+不夸大成「所有 AI 工具」。
 
 ## 30 秒上手
 
 ```bash
 git clone https://github.com/weizhi0822-droid/health-matters-most.git
 cd health-matters-most
-python report.py        # 就这一行。扫完全机、写 out/、自动打开报告
+python report.py        # 就这一行。扫描已支持来源、写 out/、自动打开报告
 ```
 
 不需要装依赖、不需要联网、不需要登录——核心只用 Python 标准库。
@@ -45,10 +44,15 @@ python report.py --doctor         # 只列出本机有哪些 AI 数据源
 
 ## 支持的来源
 
+### 完整统计对话（本地客户端 / CLI）
+
+这些来源能读到本地会话记录，参与指令数、字数、时间线、平台分布等
+对话指标统计：
+
 | 来源 | 数据位置 | 状态 |
 |---|---|---|
 | Claude Code | `~/.claude/projects/**/*.jsonl` | ✅（自动排除 sdk 程序调用与临时目录会话） |
-| Codex CLI | `~/.codex/state_*.sqlite` + `sessions/`、`archived_sessions/` | ✅ |
+| Codex CLI | `~/.codex/state_*.sqlite` 里登记的 rollout 文件 + `sessions/`、`archived_sessions/` | ✅（仅 CLI rollout；桌面客户端见下） |
 | Devin | `%APPDATA%\devin\cli\sessions.db` / `~/.local/share/devin/cli/` | ✅（只算主链上真人输入） |
 | DeepSeek | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | ✅ |
 | WorkBuddy / CodeBuddy | `~/.workbuddy|codebuddy/projects/*/*.jsonl` | ✅ |
@@ -59,17 +63,29 @@ python report.py --doctor         # 只列出本机有哪些 AI 数据源
 | Qoder | `~/.qoder/projects/*/*.jsonl` | ✅ |
 | OpenClaw | `~/.openclaw` 及各盘发现的 `agents/*/sessions`、`agent/openclaw-agent.sqlite`（含 `.deleted/.reset/cold` 归档） | ✅ |
 | Cline / Roo Code | VS Code `globalStorage` 任务目录 | ✅ |
-| Cursor | `~/.cursor` (state.vscdb) | 🧪 实验 |
-| 任意 JSONL 目录 | `--path <目录>` | ✅ |
-| **网页版 AI** | Chrome / Edge / Brave / Chromium / Firefox 历史库 | ✅ 默认开，`--no-browser` 关闭 |
-| Windsurf (Cascade) | `~/.codeium/windsurf` | ⚠️ 只检测（protobuf/加密，暂无法解析） |
-| Grok CLI | `~/.grok/sessions/` | ⚠️ 只检测（索引库无逐条时间戳） |
-| Claude Desktop | 云端 | ⚠️ 只检测（本地无正文） |
+| 任意 JSONL 目录 | `--path <目录>` | ✅ 通用输入 |
 
-网页版 AI 覆盖站点：ChatGPT、Claude、Gemini、AI Studio、DeepSeek、豆包、
-Kimi、文心一言、通义、智谱清言、元宝、Perplexity、Poe、Grok、Copilot、
-讯飞星火、秘塔、海螺、Mistral——在 `adapters/web_ai.py` 的 `AI_SITES`
-里加一行即可扩展。
+### 仅统计网页访问时长（网页版 AI）
+
+| 来源 | 数据位置 | 能统计 | 统计不到 |
+|---|---|---|---|
+| 网页版 AI | Chrome / Edge / Brave / Chromium / Firefox 历史库 | 站点访问次数、活跃天数、24 小时分布、停留时长估算 | **对话条数、对话内容、Token/指令数**；它不会和客户端对话指标混算 |
+
+当前识别站点（与 `adapters/web_ai.py` 的 `AI_SITES` 显示名一致）：
+ChatGPT、Claude、Gemini、AI Studio、DeepSeek、豆包、Kimi、文心一言、
+通义、通义千问、智谱清言、元宝、Perplexity、Poe、Grok、Copilot、
+讯飞星火、秘塔、海螺、Mistral、Muse。在 `AI_SITES` 里加一行即可扩展。
+
+### 暂不支持 / 不保证完整
+
+| 来源 | 原因 | 状态 |
+|---|---|---|
+| Codex 桌面客户端 | 桌面客户端使用另一套本地状态库；当前版本未能验证出可还原逐条对话时间与正文长度的数据源 | ❌ 暂不支持；Codex 目前只支持 CLI 的 rollout 文件，欢迎 PR |
+| Cursor | `state.vscdb` 键结构随版本变化，现有适配器只能实验性尽力解析，可能读不到或读不全 | ⚠️ 不保证完整，因此不列入「完整统计对话」；欢迎 PR |
+| Windsurf (Cascade) | 会话存于 protobuf/加密存储，当前版本无法解析 | ❌ 只检测，欢迎 PR |
+| Grok CLI | 索引库无逐条消息时间戳，无法还原时间线 | ❌ 只检测，欢迎 PR |
+| Claude Desktop | 会话在云端，本地无正文 | ❌ 只检测，欢迎 PR |
+| 手机 App（iOS / Android） | 桌面端通常读不到手机 App 的本地会话库；云端同步内容也不会被本项目联网抓取 | ❌ 暂不支持，欢迎 PR |
 
 ## 报告里有什么
 

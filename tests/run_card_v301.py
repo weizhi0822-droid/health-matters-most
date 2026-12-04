@@ -139,6 +139,57 @@ def main():
     ok("legacy agent list is canonicalized before display",
        legacy_names == ["OpenClaw", "Claude Code"], repr(legacy_names))
 
+    sec("web AI dwell time is disclosed separately, never mixed into metrics")
+    nested_web = {
+        "label": "2026-W49",
+        "range": ["2026-11-30", "2026-12-06"],
+        "analysis": {
+            "base": {
+                "messages": 10,
+                "chars": 500,
+                "tokens": 150,
+                "active_min": 30,
+                "by_platform": {"openclaw": {"tokens": 150, "messages": 10}},
+            },
+            "asst": {"count": 8, "chars": 900},
+            "web_ai": {
+                "enabled": True,
+                "total_visits": 397,
+                "total_est_minutes": 251.2,
+                "sites": {"Claude": {"visits": 200}},
+            },
+        },
+    }
+    webp = card_html.normalize_report_payload(nested_web)
+    ok("nested report web_ai becomes separate meta.web_ai_hours",
+       webp["meta"].get("web_ai_hours") == 4.2,
+       repr(webp["meta"]))
+    ok("web_ai does not inflate messages/tokens/active hours/ranking",
+       webp["summary"]["human_messages"] == 10 and
+       webp["summary"]["human_tokens"] == 150 and
+       webp["summary"]["active_hours"] == 0.5 and
+       len(webp["agents"]) == 1 and webp["agents"][0]["name"] == "OpenClaw",
+       repr({"summary": webp["summary"], "agents": webp["agents"]}))
+
+    no_web = card_html.normalize_report_payload(fixture(
+        "2026-W49", ["2026-11-30", "2026-12-06"]))
+    ok("no web_ai data leaves meta.web_ai_hours empty",
+       no_web["meta"].get("web_ai_hours") is None,
+       repr(no_web["meta"]))
+    zero_web = fixture("2026-W49", ["2026-11-30", "2026-12-06"])
+    zero_web["web_ai"] = {"enabled": True, "total_visits": 0,
+                          "total_est_minutes": 0, "sites": {}}
+    zero_p = card_html.normalize_report_payload(zero_web)
+    ok("zero-visit web_ai block is not disclosed as a data line",
+       zero_p["meta"].get("web_ai_hours") is None,
+       repr(zero_p["meta"]))
+
+    template_for_web = open(os.path.join(ROOT, "templates", "share_card.html"), encoding="utf-8").read()
+    ok("template renders web AI dwell as its own source line",
+       "scope-webai" in template_for_web and
+       "网页 AI 停留约 ${hoursText} 小时（站点访问估算）" in template_for_web,
+       "scope-webai renderer missing")
+
     sec("v3.0.1 layouts/themes actually enabled")
     template = open(os.path.join(ROOT, "templates", "share_card.html"), encoding="utf-8").read()
     for theme in ("midnight", "starlight", "cyber"):

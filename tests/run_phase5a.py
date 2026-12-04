@@ -687,6 +687,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (2, "https://claude.ai/chat/zzz"),
         (3, "https://example.com/not-ai?x=1"),
         (4, "https://www.doubao.com/chat/"),
+        (5, "https://muse.ai/u/secret-muse-path?query=secret-muse-q"),
     ])
     con.executemany("INSERT INTO visits VALUES (?,?,?,?)", [
         (1, 1, wk(2026, 1, 10, 10), 0),
@@ -694,6 +695,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (3, 2, wk(2026, 1, 9, 22), 0),
         (4, 3, wk(2026, 1, 10, 12), 0),
         (5, 4, wk(2025, 1, 1, 8), 0),   # 超出过滤窗口（2026 周期外）
+        (6, 5, wk(2026, 1, 10, 15), 0),
     ])
     con.commit()
     con.close()
@@ -707,6 +709,9 @@ with tempfile.TemporaryDirectory() as tmp:
     ok("Claude / 豆包后缀命中",
        sites.get("Claude", {}).get("visits") == 1,
        repr(sites))
+    ok("Muse 站点命中并显示为 Muse",
+       sites.get("Muse", {}).get("visits") == 1,
+       repr(sites))
     ok("非 AI 站（example.com）不计", "example" not in str(sites).lower() or
        all("example" not in k for k in sites))
     ok("周期外访问被过滤（豆包 2025 不计）",
@@ -715,6 +720,7 @@ with tempfile.TemporaryDirectory() as tmp:
     blob = json.dumps(blk, ensure_ascii=False)
     ok("query/path 绝不落盘",
        "secret-path" not in blob and "secret-q" not in blob and
+       "secret-muse-path" not in blob and "secret-muse-q" not in blob and
        "frag" not in blob and "zzz" not in blob,
        "block 中出现了 URL 片段")
     ok("by_hour 分布正确（10 点 1 次 / 11 点 1 次 / 22 点 1 次）",

@@ -14,19 +14,18 @@
   <img src="docs/report-sample.png" width="760" alt="v3.0.1 self-report share card sample (local data; platform-only ranking)">
 </p>
 
-It scans **every** AI tool's local session logs on this computer — Claude Code,
-Codex, Devin, DeepSeek, WorkBuddy, OpenCode, Antigravity, Gemini CLI, Qoder,
-ZCode, Cline, Roo Code, OpenClaw, Cursor — plus the web-based AI tools in your
-browser history — and produces a **single-file HTML self-report** telling you
-how much of *your* time and attention AI consumed, and how much of it was
-wasted.
+It scans the local session logs of **supported** AI tools on this computer,
+and separately measures visits to recognized web-based AI sites in browser
+history, producing a **single-file HTML self-report** about how much of *your*
+time and attention AI consumed, and how much of it was wasted. See the exact
+support matrix below — it does not claim to cover every AI tool.
 
 ## Up and running in 30 seconds
 
 ```bash
 git clone https://github.com/weizhi0822-droid/health-matters-most.git
 cd health-matters-most
-python report.py        # that's it — scans everything, writes out/, opens the report
+python report.py        # that's it — scans supported sources, writes out/, opens the report
 ```
 
 No dependencies, no network, no login — the core is Python standard library only.
@@ -46,10 +45,15 @@ Outputs: `out/selfreport-<label>.html` + `out/selfreport-<label>.json`.
 
 ## Supported sources
 
+### Full conversation statistics (local clients / CLIs)
+
+These sources expose readable local conversation records, so they contribute
+to message counts, typed characters, timelines and per-platform breakdowns:
+
 | Source | Where it reads | Status |
 |---|---|---|
 | Claude Code | `~/.claude/projects/**/*.jsonl` | ✅ (SDK-driven sessions & temp-dir projects auto-excluded) |
-| Codex CLI | `~/.codex/state_*.sqlite` + `sessions/`, `archived_sessions/` | ✅ |
+| Codex CLI | rollout files registered in `~/.codex/state_*.sqlite` + `sessions/`, `archived_sessions/` | ✅ (CLI rollouts only; desktop app below) |
 | Devin | `%APPDATA%\devin\cli\sessions.db` / `~/.local/share/devin/cli/` | ✅ (main chain, human-typed input only) |
 | DeepSeek | `~/.dsh/sessions/**/session.v4.jsonl.zstd` | ✅ |
 | WorkBuddy / CodeBuddy | `~/.workbuddy\|codebuddy/projects/*/*.jsonl` | ✅ |
@@ -60,17 +64,30 @@ Outputs: `out/selfreport-<label>.html` + `out/selfreport-<label>.json`.
 | Qoder | `~/.qoder/projects/*/*.jsonl` | ✅ |
 | OpenClaw | `~/.openclaw` + drive-wide discovered `agents/*/sessions`, `agent/openclaw-agent.sqlite` (incl. `.deleted/.reset/cold` archives) | ✅ |
 | Cline / Roo Code | VS Code `globalStorage` task dirs | ✅ |
-| Cursor | `~/.cursor` (state.vscdb) | 🧪 experimental |
-| Any JSONL dir | `--path <dir>` | ✅ |
-| **Web-based AI** | Chrome / Edge / Brave / Chromium / Firefox history | ✅ on by default, `--no-browser` to opt out |
-| Windsurf (Cascade) | `~/.codeium/windsurf` | ⚠️ detected only (protobuf/encrypted store) |
-| Grok CLI | `~/.grok/sessions/` | ⚠️ detected only (index DB lacks per-message timestamps) |
-| Claude Desktop | cloud | ⚠️ detected only (no local transcripts) |
+| Any JSONL dir | `--path <dir>` | ✅ generic input |
 
-Web AI sites covered: ChatGPT, Claude, Gemini, AI Studio, DeepSeek, Doubao,
-Kimi, Wenxin Yiyan, Tongyi, ChatGLM, Yuanbao, Perplexity, Poe, Grok, Copilot,
-iFlytek Spark, Metaso, Hailuo, Mistral — add one line to `AI_SITES` in
-`adapters/web_ai.py` to extend.
+### Web visit time only (web-based AI)
+
+| Source | Where it reads | What it can measure | What it cannot measure |
+|---|---|---|---|
+| Web-based AI | Chrome / Edge / Brave / Chromium / Firefox history | Site visits, active days, hour-of-day distribution, estimated dwell time | **Conversation counts, message content, tokens or instructions**; these visits are never mixed into client conversation metrics |
+
+Recognized sites (same display-name list as `AI_SITES` in
+`adapters/web_ai.py`): ChatGPT, Claude, Gemini, AI Studio, DeepSeek, 豆包,
+Kimi, 文心一言, 通义, 通义千问, 智谱清言, 元宝, Perplexity, Poe, Grok,
+Copilot, 讯飞星火, 秘塔, 海螺, Mistral, Muse. Add one line to `AI_SITES`
+to extend it.
+
+### Not supported yet / not guaranteed complete
+
+| Source | Why | Status |
+|---|---|---|
+| Codex desktop app | The desktop app uses a separate local state database; the current version could not verify a reliable source for per-message timestamps and text lengths | ❌ not supported yet; Codex support currently means CLI rollout files only — PRs welcome |
+| Cursor | `state.vscdb` key structures vary by version, so the existing adapter is best-effort and may miss some or all conversations | ⚠️ not guaranteed complete, therefore excluded from “full conversation statistics” — PRs welcome |
+| Windsurf (Cascade) | conversations are stored in protobuf/encrypted storage that this version cannot parse | ❌ detected only — PRs welcome |
+| Grok CLI | the index DB lacks per-message timestamps, so the timeline cannot be reconstructed | ❌ detected only — PRs welcome |
+| Claude Desktop | conversations live in the cloud; no local transcript is available | ❌ detected only — PRs welcome |
+| Mobile apps (iOS / Android) | a desktop machine normally cannot read mobile-app session databases, and this project never fetches cloud-synced content over the network | ❌ not supported yet — PRs welcome |
 
 ## What's in the report
 

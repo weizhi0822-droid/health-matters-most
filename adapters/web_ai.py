@@ -56,6 +56,7 @@ AI_SITES = {
     "metaso.cn": "秘塔",
     "hailuoai.com": "海螺",
     "chat.mistral.ai": "Mistral",
+    "muse.ai": "Muse",
 }
 
 _SESSION_GAP_MIN = 15
