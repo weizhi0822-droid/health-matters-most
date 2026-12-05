@@ -3,7 +3,7 @@
 > Everyone else measures how much *you* use AI. **We measure how much AI uses *you*.**
 
 [![Python](https://img.shields.io/badge/python-3.8%2B-blue)]()
-[![Version](https://img.shields.io/badge/version-v3.0.1-brightgreen)]()
+[![Version](https://img.shields.io/badge/version-v3.0.2-brightgreen)]()
 [![Zero-dependency core](https://img.shields.io/badge/core-stdlib%20only-green)]()
 [![License](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![Local only](https://img.shields.io/badge/100%25%20local-no%20uploads-orange)]()
@@ -11,7 +11,7 @@
 **中文:** [README.md](README.md)
 
 <p align="center">
-  <img src="docs/report-sample.png" width="760" alt="v3.0.1 self-report share card sample (local data; platform-only ranking)">
+  <img src="docs/report-sample.png" width="760" alt="v3.0.2 self-report share card sample (local data; platform-only ranking)">
 </p>
 
 It scans the local session logs of **supported** AI tools on this computer,

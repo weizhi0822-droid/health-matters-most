@@ -2,7 +2,7 @@
   "schema": "health-matters-most/agent-manifest@1",
   "name": "health-matters-most",
   "display_name": "健康最重要 · Health Matters Most",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "summary_zh": "统计人被 AI 消耗了多少时间和注意力；从本机 AI 工具的会话记录离线生成单文件 HTML 自省报告。",
   "homepage_docs": {
     "agent_protocol": "AGENTS.md",

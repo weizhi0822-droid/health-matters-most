@@ -246,33 +246,22 @@ def _selected_missing_platforms(platforms, found, paths=None):
     return selected, missing
 
 
-def _terms_block(events):
-    """从同一份已收集事件算「常用语」：复用 keywords 的预设白名单计数。
+def _terms_block(records):
+    """从同一份已收集记录里的真人 user 输入算「常用语」。
 
-    返回 ``{"terms": [...], "keywords": {...}}``：
-      - ``terms``    —— ``card_html._normalize_terms`` 能直接消费的
-                        ``[{word, count}]``（mood/drive 合并去重 Top6）；
-      - ``keywords`` —— keywords.analyze 的原样输出（mood_top/drive_top/totals），
-                        供 JSON 下游/报告侧使用。
-    keywords.py 不可用时返回 (None, None)，绝不静默造空结构。
+    返回 ``(terms, meta)``：``terms`` 是 ``[{word, count}]``；``meta``
+    是开放 n-gram 抽取的方法、来源平台覆盖与过滤计数。只输出聚合短语，
+    不输出原文；keywords.py 不可用时返回 (None, None)。
     """
     try:
         import keywords as _kw
     except Exception:
         return None, None
     try:
-        a = _kw.analyze(events)
+        a = _kw.extract_real_phrases(records)
     except Exception:
         return None, None
-    merged = {}
-    for w, n in (a.get("mood_top") or []) + (a.get("drive_top") or []):
-        if not w or not n:
-            continue
-        merged[w] = merged.get(w, 0) + int(n)
-    terms = [{"word": w, "count": c}
-             for w, c in sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))
-             if c > 0][:6]
-    return terms, a
+    return a.get("terms") or [], a
 
 
 def collect_recs(agent, platforms, sessions, home, start, end, paths=None,
@@ -324,16 +313,62 @@ def collect_events(agent, platforms, sessions, home, start, end, paths=None):
     return ev, plats
 
 
+def _cn_time(t):
+    """把 aware/naive datetime 统一折到 GMT+8；naive 按报告口径视为 GMT+8。"""
+    if t is None:
+        return None
+    if t.tzinfo is None:
+        return t.replace(tzinfo=CN)
+    return t.astimezone(CN)
+
+
+def night_clock_minutes(t):
+    """「熬夜钟」分钟数：00:00–05:00 记作前一日的 24:00–29:00。
+
+    这里的右端沿用产品既有熬夜区 ``hour < 5``（即 00:00–04:59；
+    文案里的 05:00 是自然语言终点/开区间）。这样「最晚一次」与
+    24 小时柱状图的红色熬夜区使用同一小时口径、同一 GMT+8 时区。
+    """
+    local = _cn_time(t)
+    if local is None:
+        return None
+    hour = local.hour + (24 if local.hour < 5 else 0)
+    return (hour * 60 + local.minute + local.second / 60.0 +
+            local.microsecond / 60000000.0)
+
+
+def latest_on_night_clock(times):
+    """按熬夜语义取整段统计期里「最晚」的一次人类活动。
+
+    比较的第一键是当夜钟点而不是日历先后：01:37（熬夜钟 25:37）
+    比 23:50 更晚；若钟点完全相同，再取日期较新的那次作代表。
+    返回统一折算到 GMT+8 的 datetime；无输入返回 None。
+    """
+    best = None
+    best_key = None
+    for t in times or []:
+        local = _cn_time(t)
+        if local is None:
+            continue
+        mins = night_clock_minutes(local)
+        key = (mins, local.date().toordinal())
+        if best_key is None or key > best_key:
+            best_key = key
+            best = local
+    return best
+
+
 def breakdown_stats(recs):
     """从窗口内 Rec 计算分享卡用的派生指标（全部基于真实记录，无数据则缺省）。
 
     返回 dict：
-      by_platform      —— {平台: {"messages": n, "tokens": est}}（人类消息口径）
-      by_hour          —— 24 长度人类消息小时分布
-      late_night_msgs  —— 23:00–05:00 人类消息数
-      ai_msgs/ai_chars —— AI 侧条数与字数（供人机杠杆等字段）
+      by_platform        —— {平台: {"messages": n, "tokens": est}}（人类消息口径）
+      by_hour            —— 24 长度人类消息小时分布（GMT+8）
+      late_night_msgs    —— 23:00–05:00 人类消息数
+      night_latest_time  —— 按熬夜钟计算的整窗最晚人类活动时间（GMT+8）
+      ai_msgs/ai_chars   —— AI 侧条数与字数（供人机杠杆等字段）
     """
-    human = [(r.ts, r.text) for r in recs if r.role == "user"]
+    human = [(_cn_time(r.ts), r.text) for r in recs if r.role == "user"]
     by_platform = {}
     for r in recs:
         if r.role != "user":
@@ -349,11 +384,15 @@ def breakdown_stats(recs):
         by_hour[t.hour] += 1
         if t.hour >= 23 or t.hour < 5:
             late += 1
-    ai = [(r.ts, r.text) for r in recs if r.role == "assistant"]
+    night_latest = latest_on_night_clock([t for t, _ in human])
+    ai = [(_cn_time(r.ts), r.text) for r in recs if r.role == "assistant"]
     return {
         "by_platform": by_platform,
         "by_hour": by_hour,
         "late_night_msgs": late,
+        "night_latest_time": night_latest,
+        "night_latest_minutes": (round(night_clock_minutes(night_latest), 2)
+                                 if night_latest else None),
         "ai_msgs": len(ai),
         "ai_chars": sum(len(c) for _, c in ai),
     }
@@ -415,6 +454,7 @@ def compute_window(events, gap_min=15, think_gap_min=10):
     total_span = sum((mx - mn).total_seconds() / 60 for mn, mx in day_spans.values())
     late_days = [d for d, (mn, mx) in day_spans.items() if mx.hour >= 23 or mx.hour < 5]
     latest_day = max(day_spans, key=lambda d: day_spans[d][1])
+    night_latest = latest_on_night_clock(times)
 
     return {
         "count": len(human),
@@ -437,6 +477,9 @@ def compute_window(events, gap_min=15, think_gap_min=10):
         "late_days": len(late_days),
         "latest_day": latest_day,
         "latest_time": day_spans[latest_day][1],
+        "night_latest_time": night_latest,
+        "night_latest_minutes": (round(night_clock_minutes(night_latest), 2)
+                                 if night_latest else None),
         "think_min": _think_minutes(events, think_gap_min),
     }
 
@@ -849,10 +892,9 @@ def main():
     # 由 card_html 直接消费；缺记录时字段留空数组/零值，由前端显式标注「未统计」。
     payload["human"].update(_jsonable(breakdown_stats(recs)))
 
-    # 阶段2.4.2 默认口径补全（不再要求 --keywords / --missing-sources 手工补料）：
-    # 常用语从同一份已收集事件按 keywords 预设白名单统计；缺失来源按
-    # 「显式选择的平台 vs 实际读到数据的平台」确定性推导。
-    _terms, _kwres = _terms_block(events)
+    # 常用语从同一份已收集记录里的真人 user 输入做开放 n-gram 统计；
+    # 缺失来源按「显式选择的平台 vs 实际读到数据的平台」确定性推导。
+    _terms, _kwres = _terms_block(recs)
     if _terms is not None:
         payload["human"]["terms"] = _terms
     if _kwres is not None:

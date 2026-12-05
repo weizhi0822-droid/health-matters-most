@@ -1030,10 +1030,10 @@ def build(period, anchor, agent, platform, sessions, home,
         progress("扫描浏览器历史 … %d 次访问（%.1fs）" % (
             web_ai.get("total_visits") or 0, _time.monotonic() - _wt))
 
-    # 阶段2.4.2：与 health_matters.py --json 同口径——常用语白名单统计与
-    # 「已选但未发现」来源披露直接挂在结构化结果上，卡片默认就有完整区块。
+    # 与 health_matters.py --json 同口径：常用语从真人 user 输入做开放
+    # n-gram 统计；「已选但未发现」来源披露直接挂在结构化结果上。
     if a is not None:
-        _terms, _kwres = _terms_block(events)
+        _terms, _kwres = _terms_block(recs)
         if _terms is not None:
             a["terms"] = _terms
         if _kwres is not None:

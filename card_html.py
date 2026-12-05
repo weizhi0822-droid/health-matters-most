@@ -103,6 +103,14 @@ def _human_hhmm(value: Any) -> Optional[str]:
     return parsed.strftime("%H:%M") if parsed else None
 
 
+def _latest_night_hhmm(human: Dict[str, Any]) -> Optional[str]:
+    """分享卡「最晚一次」专用：优先按熬夜钟字段，兼容旧 payload。"""
+    return _human_hhmm(
+        human.get("night_latest_time") or human.get("latest_night_time") or
+        human.get("span_latest_night") or human.get("span_last") or
+        human.get("latest_time"))
+
+
 def _generated_at_text(value: Any) -> str:
     parsed = _parse_card_datetime(value)
     if parsed:
@@ -273,14 +281,12 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
         late_night_pct = 0.0
         late_night_msgs = 0
 
-    # 最高频时段：有真实 by_hour 就取峰值小时；否则退回 span_last，再缺则 None（前端显示未统计）
+    # 最高频时段：只取真实 by_hour 峰值；没有分布就保持 None（前端显示未统计），
+    # 不能把“最晚一次”偷换成“最高频时段”。
     peak_hour = raw.get("peak_hour")
     if peak_hour is None and isinstance(by_hour_raw, list) and len(by_hour_raw) == 24 and any(by_hour_raw):
         h = max(range(24), key=lambda i: by_hour_raw[i])
         peak_hour = f"{h:02d}:00–{(h + 1) % 24:02d}:00"
-    if peak_hour is None:
-        span_last_hm = _human_hhmm(human.get("span_last") or human.get("latest_time"))
-        peak_hour = f"最晚一次 {span_last_hm}" if span_last_hm else None
 
     # 人/机时长：思考分钟真实字段 human.think_min；AI 侧没有可靠分钟口径，
     # 用 ai_chars / 500 字每分钟估算阅读负担并明确标注 est。
@@ -361,7 +367,7 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
         )
     else:
         level, tone = str(grade_override or "急需补觉"), "alert"
-        span_last_txt = _human_hhmm(human.get("span_last") or human.get("latest_time"))
+        span_last_txt = _latest_night_hhmm(human)
         if span_last_txt and period_display["kind"] == "day":
             advice = f"都 {span_last_txt} 了还在喂 Prompt，早点睡，身体是自己的！"
         elif span_last_txt:
@@ -370,8 +376,6 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
             advice = "深夜高强度对话已触发红灯！模型不睡觉不代表你不用睡，立刻合上电脑休息。"
 
     catchphrase = raw.get("top_catchphrase") or (raw.get("catchphrases", [None])[0] if isinstance(raw.get("catchphrases"), list) else None)
-    if catchphrase:
-        advice = f"{period_display['noun']}高频口头禅「{catchphrase}」——{advice}"
 
     # 网页版 AI 是独立的浏览器访问口径：只把估算停留小时交给模板单独披露，
     # 不并入 Token、指令数、活跃时长或平台排行。
@@ -392,14 +396,22 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
     books_equiv = round(human_tokens / 80000.0, 1)
     fun_parts = []
     if think_min is not None:
-        fun_parts.append(f"你为 AI 思考了 {round(float(think_min), 1)} 分钟")
+        fun_parts.append(f"你为 AI 思考/操作约 {round(float(think_min), 1)} 分钟（估）")
     fun_parts.append(
-        f"相当于亲手写完 {books_equiv} 本 8 万字中篇小说"
+        f"输入量约等于 {books_equiv} 本 8 万字中篇小说的篇幅"
         if books_equiv >= 1.0
-        else f"相当于写满 {max(1, round(human_tokens / 500.0))} 页 A4 思考笔记"
+        else f"输入量约等于 {max(1, round(human_tokens / 500.0))} 页 A4 笔记"
     )
     if isinstance(waste_pct, (int, float)):
         fun_parts.append(f"浪费比例 {waste_pct:.1f}%")
+
+    terms_meta_raw = raw.get("keywords") if isinstance(raw.get("keywords"), dict) else {}
+    terms_source_names = _safe_platform_names(terms_meta_raw.get("source_platforms"))
+    terms_textless_names = _safe_platform_names(terms_meta_raw.get("textless_platforms"))
+    normalized_terms = _normalize_terms(human if isinstance(human.get("terms"), list) else raw)
+    catchphrase_text = str(catchphrase).strip() if catchphrase else ""
+    if not catchphrase_text and normalized_terms:
+        catchphrase_text = str(normalized_terms[0]["word"])
 
     return {
         "generated_at": generated_at,
@@ -421,16 +433,16 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
             "score": score,
             "level": level,
             "badge_tone": tone,
+            "catchphrase": catchphrase_text or None,
             "advice": advice,
             "fun_fact": " · ".join(fun_parts),
         },
         "hourly_distribution": hourly,
         "agents": agents,
-        # 本周常用语：来自 keywords.py 预设白名单在同一 scope 事件上的统计。
-        # 上游已给过聚合好的 human.terms（v2.4.2 起的 report --json）就直接用，
-        # 否则退回 raw.terms/keywords/weekly_terms 三种形态做归一。
-        # 前端只渲染 word/count，不放任何原文。
-        "terms": _normalize_terms(human if isinstance(human.get("terms"), list) else raw),
+        # 本周常用语：开放 n-gram 从同一 scope 的真人 user 输入里统计。
+        # 上游已给过聚合好的 human.terms 就直接用；否则退回 raw.terms/keywords/
+        # weekly_terms 三种形态做归一。前端只渲染 word/count，不放任何原文。
+        "terms": normalized_terms,
         # 元数据：实际贡献数据的平台（footer 覆盖标注用）+ 统计窗口 + 缺失来源披露。
         # platforms 字段优先取上游真实分项，没有才退回显式给的 platforms 列表。
         "meta": {
@@ -443,15 +455,18 @@ def normalize_report_payload(raw: Dict[str, Any]) -> Dict[str, Any]:
             "range": raw.get("range") if isinstance(raw.get("range"), list) else None,
             "missing_sources": raw.get("missing_sources") if isinstance(raw.get("missing_sources"), list) else [],
             "web_ai_hours": web_ai_hours,
+            "terms_method": terms_meta_raw.get("method"),
+            "terms_source_platforms": terms_source_names,
+            "terms_textless_platforms": terms_textless_names,
             "scope": raw.get("scope") or raw.get("label") or raw.get("period") or None,
         },
     }
 
 
 def _normalize_terms(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """把 keywords 输出统一成 [{word,count}]，合并 mood/drive，按次数排序、去重。
+    """把常用语输出统一成 [{word,count}]，按次数排序、去重。
 
-    仅接受白名单词频结构（word+count），拒绝把原文/样本灌进卡片。
+    仅接受聚合词频结构（word+count/top/terms），拒绝把原文/样本灌进卡片。
     """
     src = raw.get("terms") or raw.get("keywords") or raw.get("weekly_terms")
     merged: Dict[str, int] = {}
@@ -464,7 +479,7 @@ def _normalize_terms(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
                 w = str(it[0])
                 merged[w] = merged.get(w, 0) + int(it[1] or 0)
     elif isinstance(src, dict):
-        for key in ("drive_top", "mood_top", "top", "terms"):
+        for key in ("top", "terms"):
             for it in (src.get(key) or []):
                 if isinstance(it, (list, tuple)) and len(it) >= 2 and it[0]:
                     w = str(it[0])
@@ -595,8 +610,8 @@ def main() -> int:
                         help="复现种子；给了就用它固定 auto/random 选择结果")
     parser.add_argument("--anonymize", action="store_true")
     parser.add_argument("--keywords", default="",
-                        help="可选 keywords.py --json 输出路径；把预设词表常用语并入卡片"
-                             "（v2.4.2 起 report --json 已内嵌 terms，一般无需再传）")
+                        help="可选常用语 JSON 输出路径；把真实输入提取的常用语并入卡片"
+                             "（v3.0.2 起 report --json 已内嵌 terms，一般无需再传）")
     parser.add_argument("--missing-sources", default="",
                         help="逗号分隔的已选但未发现数据的平台名，用于页头披露"
                              "（v2.4.2 起 report --json 已内嵌 missing_sources，一般无需再传）")

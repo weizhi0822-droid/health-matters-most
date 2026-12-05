@@ -326,7 +326,7 @@
     }
     .barcode-id { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); letter-spacing: 0.08em; }
 
-    /* 本周常用语 chips：来自 keywords.py 预设白名单，不含原文 */
+    /* 本周常用语 chips：从真人输入开放提取的聚合短语，不含原文 */
     .weekly-terms { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 17px; font-weight: 700; }
     .weekly-terms .chip { font-size: 15px; padding-left: 9px; padding-right: 9px; }
     .weekly-terms .section-note { margin-left: auto; font-weight: 500; }
@@ -405,7 +405,7 @@
           <div class="header-main">
             <div class="top-badges">
               <div class="edition-banner" id="edition-banner">☕ 辛苦了 · 特调安神限定版</div>
-              <div class="fortune-top" id="fortune-chip">✨ 今日宜：合盖喝杯温水</div>
+              <div class="fortune-top" id="fortune-chip">✨ 宜：合盖喝杯温水</div>
             </div>
             <h1 class="brand-title" id="brand-title">我的 AI 使用报告</h1>
             <div class="brand-sub" id="period-line">统计周期：2026-W47 · 已识别 5 个本地 AI 平台</div>
@@ -497,7 +497,7 @@
           <div class="prescription">
             <div class="rx-top">
               <span class="rx-label" id="rx-label">RX · 本期小惊喜处方</span>
-              <span class="chip" id="catchphrase-chip">口头禅：「先跑通再说」</span>
+              <span class="chip" id="catchphrase-chip">高频输入：「先跑通再说」</span>
             </div>
             <div class="rx-text" id="rx-text">AI 算力可以无限续杯，但你不可再生。今晚 23:00 前把最后一个 PR 交给明天的自己。</div>
           </div>
@@ -577,7 +577,7 @@
     };
 
     const FORTUNES = [
-      "✨ 今日宜：合盖喝杯温水",
+      "✨ 宜：合盖喝杯温水",
       "🫧 准许合法摸鱼 30 分钟",
       "🌙 别再微调了，已经够好了",
       "🌿 起来眺望窗外 20 秒",
@@ -650,6 +650,16 @@
         themes: ["peach", "warm", "morandi", "sunset", "lavender"],
         styles: ["B", "D", "F", "A", "H"]
       };
+    }
+
+    function fortunePoolByMood(data) {
+      const s = data.summary || {};
+      const h = data.health || {};
+      const night = Number(s.late_night_ratio || 0);
+      const score = Number(h.score || 70);
+      if (night >= 20 || score < 55) return [0, 2, 4, 5];
+      if (score >= 82) return [1, 3, 4, 5];
+      return [0, 1, 2, 3, 4, 5];
     }
 
     function setTheme(t) {
@@ -908,7 +918,7 @@
 
       const chip = document.getElementById("catchphrase-chip");
       if (h.catchphrase) {
-        chip.textContent = `口头禅：「${h.catchphrase}」`;
+        chip.textContent = `高频输入：「${h.catchphrase}」`;
         chip.style.display = "inline-block";
       } else {
         chip.style.display = "none";
@@ -917,8 +927,8 @@
       document.getElementById("rx-text").textContent = h.advice || "";
       document.getElementById("gen-time").textContent = `GENERATED ${REPORT_DATA.generated_at || ""}`;
 
-      // 本周常用语：来自 keywords.py 预设白名单在同一 scope 事件上的统计。
-      // 不含原文引用、不硬编码；白名单未命中或数据未提供则整块隐藏。
+      // 本周常用语：从同一 scope 的真人 user 输入做开放 n-gram 统计。
+      // 不含原文引用；无重复短语或数据未提供则整块隐藏。
       (function renderTerms() {
         const el = document.getElementById("weekly-terms");
         if (!el) return;
@@ -937,7 +947,18 @@
         });
         const note = document.createElement("span");
         note.className = "section-note";
-        note.textContent = "按预设词表匹配";
+        const termSources = Array.isArray(cardMeta.terms_source_platforms) ? cardMeta.terms_source_platforms.filter(Boolean) : [];
+        const termTextless = Array.isArray(cardMeta.terms_textless_platforms) ? cardMeta.terms_textless_platforms.filter(Boolean) : [];
+        let noteText = "真实输入提取";
+        if (termSources.length) {
+          noteText = termTextless.length
+            ? `仅统计了 ${termSources.join("、")} 平台`
+            : `真实输入提取 · ${termSources.join("、")}`;
+        }
+        if (termTextless.length) {
+          noteText += `；${termTextless.join("、")} 无可用原文`;
+        }
+        note.textContent = noteText;
         el.appendChild(note);
       })();
 
@@ -977,7 +998,8 @@
         ? OPTIONS.style : pickSeeded(mood.styles, rand);
       setTheme(theme);
       setStyle(style);
-      STATE.fortune = pickFortune(OPTIONS.fortune) || pickSeeded(FORTUNES, rand);
+      const fortunePool = fortunePoolByMood(REPORT_DATA);
+      STATE.fortune = pickFortune(OPTIONS.fortune) || FORTUNES[pickSeeded(fortunePool, rand)];
       renderAll();
       fitStage();
       window.addEventListener("resize", fitStage);
