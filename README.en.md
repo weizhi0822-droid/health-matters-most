@@ -128,7 +128,7 @@ to extend it.
 | `python promptkit.py --render-mode image` | After confirmation: AI image-prompt pack |
 | `python server.py --port 8787` | Local HTTP render service (127.0.0.1) |
 | `python trend.py` | Multi-period trends |
-| `python keywords.py` | Preset-vocabulary keyword stats |
+| `python keywords.py` | Real-input frequent phrase mining |
 
 **The image rule**: before producing a shareable image, the user must first
 confirm the rendering path (HTML template vs AI image generation).

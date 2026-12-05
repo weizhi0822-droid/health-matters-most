@@ -124,7 +124,7 @@ ChatGPT、Claude、Gemini、AI Studio、DeepSeek、豆包、Kimi、文心一言�
 | `python promptkit.py --render-mode image` | 已确认后：出 AI 生图提示词包 |
 | `python server.py --port 8787` | 本地常驻 HTTP（127.0.0.1）渲染服务 |
 | `python trend.py` | 多周期趋势 |
-| `python keywords.py` | 常用语白名单统计 |
+| `python keywords.py` | 真实输入高频短语统计 |
 
 **出图铁律**：出正式分享图之前必须先与人确认方式（HTML 模板渲染 or
 AI 生图）。`promptkit.py` 默认 `--render-mode ask`：交互询问/打印确认
